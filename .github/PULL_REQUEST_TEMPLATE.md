@@ -1,40 +1,40 @@
 ## Summary
 
-Provide a concise description of the change and the motivation behind it.
+What changed and why?
 
-Resolves: #(issue number)
+Closes #
 
 ---
 
 ## Type of Change
 
-- [ ] Bug fix (non-breaking, resolves an existing issue)
-- [ ] New feature (non-breaking, adds new behavior)
-- [ ] Breaking change (alters existing behavior or public API)
+- [ ] Bug fix
+- [ ] New feature
+- [ ] Breaking change
 - [ ] Performance improvement
-- [ ] UI / UX improvement
-- [ ] Documentation update
-- [ ] Build or tooling change
-- [ ] Refactor (no behavior change)
+- [ ] UI / UX update
+- [ ] Documentation
+- [ ] Build / CI
+- [ ] Refactor
 
 ---
 
 ## Testing
 
-Describe how the change was tested. Check all that apply.
+Check what you ran:
 
-- [ ] Android debug build verified (`./gradlew :composeApp:installDebug`)
-- [ ] Android release build verified (`./gradlew :composeApp:assembleRelease`)
-- [ ] Desktop run verified (`./gradlew :composeApp:run`)
-- [ ] Unit tests pass (`./gradlew check`)
-- [ ] Tested on physical device — model and OS version:
-- [ ] Tested on emulator — API level:
+- [ ] Android debug build (`./gradlew :composeApp:installDebug`)
+- [ ] Android release build & lint (`./gradlew :composeApp:lintRelease :composeApp:assembleRelease`)
+- [ ] Android / shared unit tests (`./gradlew :composeApp:testDebugUnitTest`)
+- [ ] Windows WinUI 3 build (`dotnet build desktop-winui/VoidPlayer.WinUI.csproj -c Release -p:Platform=x64`)
+- [ ] Windows unit tests (`dotnet test desktop-winui.Tests/VoidPlayer.WinUI.Tests.csproj -c Release`)
+- [ ] Tested on a device or emulator (model / OS):
 
 ---
 
 ## Screenshots
 
-If this change affects the UI, provide before and after screenshots.
+Before and after screenshots if the UI changed:
 
 | Before | After |
 |:---:|:---:|
@@ -44,10 +44,8 @@ If this change affects the UI, provide before and after screenshots.
 
 ## Checklist
 
-- [ ] Code follows the platform-isolation model (`commonMain` / `androidMain` / `desktopMain`).
-- [ ] Self-reviewed the diff before opening this pull request.
-- [ ] Added inline comments where logic is non-obvious.
-- [ ] No new compiler warnings or lint errors introduced.
-- [ ] No proprietary libraries, ad SDKs, telemetry, or network data-collection added.
-- [ ] Documentation or `ROADMAP.md` updated if the change introduces a significant new capability.
-- [ ] Pull request targets the `v2` branch.
+- [ ] Platform code stays isolated (`commonMain` / `androidMain` / `desktop-winui`).
+- [ ] No new compiler warnings or lint errors.
+- [ ] No proprietary libraries, ads, or telemetry added (F-Droid compliant).
+- [ ] Updated `CHANGELOG.md` or `ROADMAP.md` if needed.
+- [ ] Targets the `v2` branch.

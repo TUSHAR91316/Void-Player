@@ -6,15 +6,15 @@ labels: ['enhancement', 'needs-triage']
 assignees: ''
 ---
 
-## Problem Statement
+## Problem
 
-Describe the problem or limitation this feature addresses. Be specific.
+What problem or missing workflow does this solve?
 
 ---
 
 ## Proposed Solution
 
-Describe the behavior you would like to see. Include UI descriptions, mockups, or references to similar implementations in other applications if they are helpful.
+How should this work? Mockups or examples from other players help.
 
 ---
 
@@ -22,22 +22,23 @@ Describe the behavior you would like to see. Include UI descriptions, mockups, o
 
 - [ ] Android
 - [ ] Windows Desktop
+- [ ] Linux (v2.6+)
 - [ ] All platforms
 
 ---
 
 ## Privacy and FOSS Compliance
 
-Does this feature require internet access, external APIs, or third-party libraries? If yes, identify the services and confirm they are open source and do not transmit user data.
+Does this need network access, external APIs, or new libraries? If so, list them and confirm they are open source with no tracking.
 
 ---
 
-## Alternatives Considered
+## Alternatives
 
-Describe any alternative approaches or workarounds you have considered, and explain why the proposed solution is preferable.
+Any other ways you considered solving this?
 
 ---
 
 ## Additional Context
 
-Any other relevant references, screenshots, or implementation notes.
+Screenshots, links, or notes.

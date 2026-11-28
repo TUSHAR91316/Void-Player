@@ -8,7 +8,7 @@ assignees: ''
 
 ## Description
 
-Provide a clear and concise description of the defect.
+What went wrong?
 
 ---
 
@@ -16,35 +16,35 @@ Provide a clear and concise description of the defect.
 
 | Field | Details |
 |---|---|
-| App Version | e.g., `2.2` |
-| Platform | Android / Windows Desktop |
-| OS Version | e.g., Android 14 / Windows 11 |
-| Device Model | e.g., Google Pixel 8 / HP Spectre x360 |
+| App Version | e.g., `2.5.0-pre` / `2.4.0` |
+| Platform | Android / Windows Desktop / Linux |
+| OS Version | e.g., Android 15 / Windows 11 |
+| Device Model | e.g., Pixel 8 / ThinkPad X1 |
 | Audio Format | e.g., FLAC, MP3 320 kbps, AAC |
 
 ---
 
 ## Steps to Reproduce
 
-1. Open the app and navigate to ...
-2. Perform ...
-3. Observe ...
+1. Open the app and go to ...
+2. Tap or click ...
+3. See error
 
 ---
 
 ## Expected Behavior
 
-Describe what should have happened.
+What should happen instead?
 
 ## Actual Behavior
 
-Describe what actually happened.
+What happens right now?
 
 ---
 
 ## Logs
 
-If applicable, paste any relevant crash logs, logcat output (Android), or console output (Desktop) below.
+Paste crash logs, Android `logcat`, or Windows crash-log output if you have it:
 
 ```
 [paste logs here]
@@ -54,4 +54,4 @@ If applicable, paste any relevant crash logs, logcat output (Android), or consol
 
 ## Additional Context
 
-Any other relevant information, such as custom ROM, external audio device (Bluetooth / USB DAC), or specific file path layout.
+Anything else that helps (custom ROM, Bluetooth/USB DAC, folder structure, or screenshots).
