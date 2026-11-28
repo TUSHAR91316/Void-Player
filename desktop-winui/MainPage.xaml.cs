@@ -60,6 +60,7 @@ public sealed partial class MainPage : Page
             {
                 "Songs" => typeof(SongsPage),
                 "Albums" => typeof(AlbumsPage),
+                "Folders" => typeof(FoldersPage),
                 "AIHub" => typeof(AIHubPage),
                 "NowPlaying" => typeof(NowPlayingPage),
                 "Settings" => typeof(SettingsPage),

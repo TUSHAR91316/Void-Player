@@ -2,16 +2,18 @@
 kotlin = "2.3.21"
 compose-plugin = "1.11.1"
 android-gradle-plugin = "8.13.2"
-androidx-activity = "1.9.3"
-androidx-core = "1.15.0"
+androidx-activity = "1.13.0"
+androidx-core = "1.19.1"
 media3 = "1.11.1"
 jaudiotagger = "3.0.1"
-palette = "1.0.0"
-documentfile = "1.0.1"
+palette = "1.1.0"
+documentfile = "1.1.0"
 
 [libraries]
 documentfile = { module = "androidx.documentfile:documentfile", version.ref = "documentfile" }
 androidx-palette = { module = "androidx.palette:palette", version.ref = "palette" }
+compose-ui-tooling = { module = "org.jetbrains.compose.ui:ui-tooling", version.ref = "compose-plugin" }
+compose-ui-tooling-preview = { module = "org.jetbrains.compose.ui:ui-tooling-preview", version.ref = "compose-plugin" }
 # Plugin deps
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "android-gradle-plugin" }

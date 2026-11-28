@@ -77,22 +77,42 @@ public sealed partial class SongsPage : Page, INotifyPropertyChanged
         base.OnNavigatedTo(e);
         if (e.Parameter is MainViewModel vm)
         {
+            if (ViewModel != null)
+            {
+                ViewModel.FilteredSongs.CollectionChanged -= OnFilteredSongsChanged;
+                ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            }
             ViewModel = vm;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ViewModel)));
-            ViewModel.FilteredSongs.CollectionChanged += (_, _) =>
-            {
-                NotifyPillChanges();
-            };
-            ViewModel.PropertyChanged += (_, args) =>
-            {
-                if (args.PropertyName == nameof(ViewModel.DynamicAccentBrush) ||
-                    args.PropertyName == nameof(ViewModel.FavoritesCount) ||
-                    args.PropertyName == nameof(ViewModel.TotalSongsCount) ||
-                    args.PropertyName == nameof(ViewModel.IsFavoritesFilterActive))
-                {
-                    NotifyPillChanges();
-                }
-            };
+            ViewModel.FilteredSongs.CollectionChanged += OnFilteredSongsChanged;
+            ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            NotifyPillChanges();
+        }
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        if (ViewModel != null)
+        {
+            ViewModel.FilteredSongs.CollectionChanged -= OnFilteredSongsChanged;
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+    }
+
+    private void OnFilteredSongsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        NotifyPillChanges();
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(ViewModel.DynamicAccentBrush) ||
+            args.PropertyName == nameof(ViewModel.FavoritesCount) ||
+            args.PropertyName == nameof(ViewModel.TotalSongsCount) ||
+            args.PropertyName == nameof(ViewModel.IsFavoritesFilterActive))
+        {
+            NotifyPillChanges();
         }
     }
 

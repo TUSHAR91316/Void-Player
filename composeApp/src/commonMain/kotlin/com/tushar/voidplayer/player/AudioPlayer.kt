@@ -1,6 +1,7 @@
 package com.tushar.voidplayer.player
 
 import com.tushar.voidplayer.model.Song
+import com.tushar.voidplayer.utils.ReplayGainMode
 import kotlinx.coroutines.flow.StateFlow
 
 data class EqPreset(val id: String, val name: String, val bandsDb: List<Float>, val isBuiltIn: Boolean = false)
@@ -20,8 +21,15 @@ interface AudioPlayer {
     val currentEqPreset: StateFlow<String>
     val isAiDjFlowEnabled: StateFlow<Boolean>
     val customEqPresets: StateFlow<List<EqPreset>>
+    val replayGainMode: StateFlow<ReplayGainMode>
+    val isAutoVibeEqEnabled: StateFlow<Boolean>
 
     fun play(song: Song)
+    /**
+     * Tells the player whether any app UI is on screen. While nothing is visible the player
+     * can stop publishing frequent position updates. Default: no-op.
+     */
+    fun setUiVisible(visible: Boolean) {}
     /** Replace the queue with the visible list and start the selected song from it. */
     fun playFromList(songs: List<Song>, startSong: Song) {
         setPlaylist(songs)
@@ -57,11 +65,15 @@ interface AudioPlayer {
     fun updateSongArt(songId: Long, art: ByteArray)
     /** Refresh in-memory library and session metadata after a successful tag edit. */
     fun updateSongMetadata(song: Song) {}
+    /** Sync favorite state in player queue and active song without interrupting playback. */
+    fun updateFavorite(songId: Long, isFavorite: Boolean) {}
     fun setPlaybackSpeed(speed: Float)
     fun setVolume(volume: Float)
 
     /** When enabled, the track after the current one is chosen by AI DJ Smart Flow. */
     fun setAiDjFlowEnabled(enabled: Boolean)
+    fun setReplayGainMode(mode: ReplayGainMode)
+    fun setAutoVibeEqEnabled(enabled: Boolean)
 
     enum class RepeatMode {
         OFF, ONE, ALL

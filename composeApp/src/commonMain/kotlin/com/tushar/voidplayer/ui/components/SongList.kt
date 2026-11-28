@@ -1,6 +1,7 @@
 package com.tushar.voidplayer.ui.components
 
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,7 +42,7 @@ fun SongItem(
     onPlayNext: ((Song) -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    val bitmap = com.tushar.voidplayer.utils.rememberSongImage(song, repository)
+    val bitmap = com.tushar.voidplayer.utils.rememberSongImage(song, repository, thumbnail = true)
     var isFav by remember(song.id, song.isFavorite) { mutableStateOf(song.isFavorite) }
 
     Row(
@@ -62,7 +63,7 @@ fun SongItem(
         ) {
             if (bitmap != null) {
                 Image(
-                    bitmap = bitmap!!,
+                    bitmap = bitmap,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -152,28 +153,48 @@ fun SongItem(
     }
 }
 
+/** False while playback is paused, so "now playing" indicators can stop animating. */
+val LocalPlaybackActive = compositionLocalOf { true }
+
+/** Optional playing-state flow so only the active waveform row recomposes on play/pause. */
+val LocalPlaybackActiveFlow = compositionLocalOf<kotlinx.coroutines.flow.StateFlow<Boolean>?> { null }
+
+/**
+ * Bouncing bars for the playing row. All bars come from one animated phase and are drawn in a
+ * single Canvas, so each frame is a redraw only (no relayout), and nothing animates while
+ * playback is paused (P-06).
+ */
 @Composable
 fun LiveWaveform(color: Color, barCount: Int, heightRange: IntRange) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        val infiniteTransition = rememberInfiniteTransition()
-        repeat(barCount) { index ->
-            val height by infiniteTransition.animateFloat(
-                initialValue = heightRange.first.toFloat(),
-                targetValue = heightRange.last.toFloat(),
-                animationSpec = infiniteRepeatable(
-                    animation = tween(400 + (index * 100), easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                )
-            )
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(height.dp)
-                    .clip(CircleShape)
-                    .background(color)
+    val activeFlow = LocalPlaybackActiveFlow.current
+    val active = activeFlow?.collectAsState()?.value ?: LocalPlaybackActive.current
+    val minH = heightRange.first.toFloat()
+    val maxH = heightRange.last.toFloat()
+    val barWidth = 4.dp
+    val gap = 3.dp
+    val phaseState = if (active) {
+        rememberInfiniteTransition().animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(animation = tween(2400, easing = LinearEasing))
+        )
+    } else {
+        remember { mutableStateOf(0.25f) }
+    }
+    Canvas(modifier = Modifier.width(barWidth * barCount + gap * (barCount - 1)).height(maxH.dp)) {
+        val phase = phaseState.value
+        val w = barWidth.toPx()
+        val step = w + gap.toPx()
+        for (index in 0 until barCount) {
+            // Each bar runs at its own speed, like the old per-bar tweens (400 ms + 100 ms per bar).
+            val speed = 2400f / (400f + index * 100f) / 2f
+            val wave = (1f - kotlin.math.cos(2f * kotlin.math.PI.toFloat() * phase * kotlin.math.round(speed))) / 2f
+            val h = (minH + (maxH - minH) * wave).dp.toPx()
+            drawRoundRect(
+                color = color,
+                topLeft = androidx.compose.ui.geometry.Offset(index * step, (size.height - h) / 2f),
+                size = androidx.compose.ui.geometry.Size(w, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w / 2f, w / 2f)
             )
         }
     }

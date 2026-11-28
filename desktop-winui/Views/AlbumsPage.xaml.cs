@@ -37,13 +37,29 @@ public sealed partial class AlbumsPage : Page, INotifyPropertyChanged
         base.OnNavigatedTo(e);
         if (e.Parameter is MainViewModel vm)
         {
+            if (ViewModel != null)
+            {
+                ViewModel.Library.Albums.CollectionChanged -= OnAlbumsChanged;
+            }
             ViewModel = vm;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ViewModel)));
-            ViewModel.Library.Albums.CollectionChanged += (_, _) =>
-            {
-                NotifyChanges();
-            };
+            ViewModel.Library.Albums.CollectionChanged += OnAlbumsChanged;
+            NotifyChanges();
         }
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        if (ViewModel != null)
+        {
+            ViewModel.Library.Albums.CollectionChanged -= OnAlbumsChanged;
+        }
+    }
+
+    private void OnAlbumsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        NotifyChanges();
     }
 
     private void NotifyChanges()

@@ -88,7 +88,9 @@ fun UpdateDialog(
                         updateInfo.downloadUrl ?: updateInfo.releasePageUrl
                     }
                     try {
-                        uriHandler.openUri(url)
+                        if (com.tushar.voidplayer.utils.NetworkSecurity.isAllowedUpdateUrl(url)) {
+                            uriHandler.openUri(url)
+                        }
                     } catch (_: Throwable) {}
                     onDismiss()
                 },

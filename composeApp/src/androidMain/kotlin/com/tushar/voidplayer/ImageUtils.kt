@@ -5,14 +5,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 
-actual fun ByteArray.toImageBitmap(): ImageBitmap? {
+actual fun ByteArray.toImageBitmap(maxPx: Int): ImageBitmap? {
     return try {
         val options = BitmapFactory.Options()
         options.inJustDecodeBounds = true
         BitmapFactory.decodeByteArray(this, 0, this.size, options)
 
         val maxMem = com.tushar.voidplayer.utils.maxMemoryMB
-        val reqWidth = if (maxMem <= 128) 300 else if (maxMem <= 256) 500 else 800
+        val defaultPx = if (maxMem <= 128) 300 else if (maxMem <= 256) 500 else 800
+        val reqWidth = if (maxPx > 0) minOf(maxPx, defaultPx) else defaultPx
         val reqHeight = reqWidth
         var inSampleSize = 1
 

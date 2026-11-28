@@ -64,6 +64,12 @@ class AudioMetadataUtilsTest {
         val first = AudioMetadataUtils.inspectSong(song)
         val second = AudioMetadataUtils.inspectSong(song)
         assertSame(first, second, "AudioMetadataUtils must return identical cached instance for the same song ID")
+
+        // Exceed CACHE_LIMIT (256) to exercise LRU eviction branch cleanly
+        for (i in 1000L..1280L) {
+            val s = Song(i, "Evict $i", "Artist", duration = 60_000L, uri = "file:///music/track_$i.flac")
+            assertTrue(AudioMetadataUtils.inspectSong(s).isLossless)
+        }
     }
 }
 

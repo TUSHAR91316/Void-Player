@@ -62,6 +62,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     private var virtualizer: android.media.audiofx.Virtualizer? = null
 
     private val audioPrefs = context.getSharedPreferences("VoidPlayerAudioSettings", Context.MODE_PRIVATE)
+    private val db by lazy { com.tushar.voidplayer.data.VoidDatabaseHelper.getInstance(context) }
     private val listeningStats = loadListeningStats()
     private val _customEqPresets = MutableStateFlow(loadCustomEqPresets())
     override val customEqPresets: StateFlow<List<com.tushar.voidplayer.player.EqPreset>> = _customEqPresets.asStateFlow()
@@ -105,6 +106,15 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     private val _isAiDjFlowEnabled = MutableStateFlow(false)
     override val isAiDjFlowEnabled: StateFlow<Boolean> = _isAiDjFlowEnabled.asStateFlow()
 
+    private val _replayGainMode = MutableStateFlow(com.tushar.voidplayer.utils.ReplayGainMode.OFF)
+    override val replayGainMode: StateFlow<com.tushar.voidplayer.utils.ReplayGainMode> = _replayGainMode.asStateFlow()
+
+    private val _isAutoVibeEqEnabled = MutableStateFlow(false)
+    override val isAutoVibeEqEnabled: StateFlow<Boolean> = _isAutoVibeEqEnabled.asStateFlow()
+
+    private var sleepFadeMultiplier = 1.0f
+    private var lastAutoVibeCategoryId: String? = null
+
     private var playlist: List<Song> = emptyList()
     private var progressJob: Job? = null
     private var aiDjJob: Job? = null
@@ -147,6 +157,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
             // Only attach DSP effects once ExoPlayer has a valid audio session.
             // Attaching with audioSessionId == 0 causes a native SIGSEGV crash
             // in libeffect that bypasses all Kotlin try-catch blocks.
+            @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 if (audioSessionId != 0 && audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
                     ensureEqualizer()
@@ -218,6 +229,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun ensureEqualizer() {
         val sessionId = player.audioSessionId
         if (sessionId == 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
@@ -342,6 +354,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun ensureBassBoost() {
         val sessionId = player.audioSessionId
         if (sessionId == 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
@@ -483,6 +496,8 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
             _isNormalizationEnabled.value = audioPrefs.getBoolean("is_normalization", false)
             _bassBoostStrength.value = audioPrefs.getInt("bass_boost", 0)
             _currentEqPreset.value = audioPrefs.getString("eq_preset", "Flat") ?: "Flat"
+            _replayGainMode.value = com.tushar.voidplayer.utils.ReplayGainMode.fromKey(audioPrefs.getString("replay_gain_mode", "off"))
+            _isAutoVibeEqEnabled.value = audioPrefs.getBoolean("auto_vibe_eq", false)
         } catch (e: Throwable) {
             e.printStackTrace()
         }
@@ -503,12 +518,15 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
                     }
                 } ?: audioPrefs.getString(EQ_BAND_LEVELS_KEY, ""))
                 .putBoolean("ai_dj_flow", _isAiDjFlowEnabled.value)
+                .putString("replay_gain_mode", _replayGainMode.value.storageKey)
+                .putBoolean("auto_vibe_eq", _isAutoVibeEqEnabled.value)
                 .apply()
         } catch (e: Throwable) {
             e.printStackTrace()
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun ensureNormalization() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return // DynamicsProcessing requires API 28+
         val sessionId = player.audioSessionId
@@ -677,6 +695,19 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
             android.util.Log.w("VoidPlayer", "Could not refresh session metadata after tag edit", error)
         }
         savePlaybackSnapshot()
+    }
+
+    override fun updateFavorite(songId: Long, isFavorite: Boolean) {
+        val index = playlist.indexOfFirst { it.id == songId }
+        if (index >= 0) {
+            val updated = playlist[index].copy(isFavorite = isFavorite)
+            playlist = playlist.toMutableList().apply { this[index] = updated }
+            _currentQueue.value = playlist
+        }
+        val current = _currentSong.value
+        if (current?.id == songId && current.isFavorite != isFavorite) {
+            _currentSong.value = current.copy(isFavorite = isFavorite)
+        }
     }
 
     override fun playNext(song: Song) {
@@ -897,6 +928,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         if (isNewTrack || endedNaturally) recordListening(id, play = true)
         activeTrackId = id
         lastPolledPositionMs = 0L
+        applyTrackAudioIntelligence()
         if (playHistory.lastOrNull() != id) {
             playHistory.addLast(id)
             while (playHistory.size > PLAY_HISTORY_SIZE) playHistory.removeFirst()
@@ -905,6 +937,8 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     }
 
     private fun loadListeningStats(): MutableMap<Long, com.tushar.voidplayer.utils.ListeningStats> {
+        val dbStats = runCatching { db.loadListeningStats() }.getOrElse { mutableMapOf() }
+        if (dbStats.isNotEmpty()) return dbStats
         return try {
             val root = org.json.JSONObject(audioPrefs.getString("sml_listening_stats", "{}") ?: "{}")
             val result = mutableMapOf<Long, com.tushar.voidplayer.utils.ListeningStats>()
@@ -924,24 +958,20 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     private fun recordListening(songId: Long, play: Boolean = false, completion: Boolean = false, skip: Boolean = false) {
         val old = listeningStats[songId] ?: com.tushar.voidplayer.utils.ListeningStats()
         val sameAsLast = audioPrefs.getLong("sml_last_song_id", Long.MIN_VALUE) == songId
-        listeningStats[songId] = old.copy(
+        val updated = old.copy(
             plays = old.plays + if (play) 1 else 0,
             completions = old.completions + if (completion) 1 else 0,
             skips = old.skips + if (skip) 1 else 0,
             repeats = old.repeats + if (play && sameAsLast) 1 else 0,
             lastPlayedEpochMillis = if (play) System.currentTimeMillis() else old.lastPlayedEpochMillis
         )
+        listeningStats[songId] = updated
+        runCatching { db.upsertListeningStat(songId, updated) }
         if (play) audioPrefs.edit().putLong("sml_last_song_id", songId).apply()
         if (listeningStats.size > 5000) {
             val oldest = listeningStats.entries.sortedBy { it.value.lastPlayedEpochMillis }.take(listeningStats.size - 5000).map { it.key }
             oldest.forEach(listeningStats::remove)
         }
-        val json = org.json.JSONObject()
-        listeningStats.forEach { (id, stats) ->
-            json.put(id.toString(), org.json.JSONObject().put("plays", stats.plays).put("completions", stats.completions)
-                .put("skips", stats.skips).put("repeats", stats.repeats).put("lastPlayed", stats.lastPlayedEpochMillis))
-        }
-        audioPrefs.edit().putString("sml_listening_stats", json.toString()).apply()
     }
 
     /** Scores candidates off the main thread, then moves the DJ pick into the next slot. */
@@ -993,11 +1023,53 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     }
 
     override fun setVolume(volume: Float) {
+        sleepFadeMultiplier = volume.coerceIn(0f, 1f)
+        applyPlaybackVolume()
+    }
+
+    override fun setReplayGainMode(mode: com.tushar.voidplayer.utils.ReplayGainMode) {
+        _replayGainMode.value = mode
+        applyPlaybackVolume()
+        saveAudioSettings()
+    }
+
+    override fun setAutoVibeEqEnabled(enabled: Boolean) {
+        _isAutoVibeEqEnabled.value = enabled
+        lastAutoVibeCategoryId = null
+        if (enabled) applyAutoVibeEqForCurrentSong()
+        saveAudioSettings()
+    }
+
+    private fun applyPlaybackVolume() {
+        val song = _currentSong.value
+        val gainDb = com.tushar.voidplayer.utils.AudioDspHelpers.selectReplayGainDb(
+            _replayGainMode.value,
+            song?.replayGainTrackDb,
+            song?.replayGainAlbumDb
+        )
+        val rgMultiplier = com.tushar.voidplayer.utils.AudioDspHelpers.replayGainToVolumeMultiplier(gainDb)
         try {
-            player.volume = volume.coerceIn(0f, 1f)
+            player.volume = (sleepFadeMultiplier * rgMultiplier).coerceIn(0f, 1f)
         } catch (e: Throwable) {
             e.printStackTrace()
         }
+    }
+
+    private fun applyAutoVibeEqForCurrentSong() {
+        if (!_isAutoVibeEqEnabled.value) return
+        val song = _currentSong.value ?: return
+        val category = com.tushar.voidplayer.utils.AiCategorizer.classifySong(song).first
+        if (category.id == lastAutoVibeCategoryId) return
+        lastAutoVibeCategoryId = category.id
+        val preset = com.tushar.voidplayer.utils.AudioDspHelpers.autoVibeEqPresetForCategory(category.id)
+        if (!preset.equals(_currentEqPreset.value, ignoreCase = true)) {
+            applyEqPreset(preset)
+        }
+    }
+
+    private fun applyTrackAudioIntelligence() {
+        applyPlaybackVolume()
+        applyAutoVibeEqForCurrentSong()
     }
 
     override fun pause() { player.pause() }
@@ -1055,18 +1127,30 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         seekTo(newPos)
     }
 
+    @Volatile private var uiVisible = true
+
+    override fun setUiVisible(visible: Boolean) {
+        if (uiVisible == visible) return
+        uiVisible = visible
+        // Publish the current position at once so the UI is right on its first frame back.
+        if (visible) scope.launch { _currentPosition.value = player.currentPosition }
+    }
+
     private fun startProgressUpdate() {
         stopProgressUpdate()
         progressJob = scope.launch {
             while (isActive) {
-                _currentPosition.value = player.currentPosition
-                lastPolledPositionMs = player.currentPosition
+                val position = player.currentPosition
+                // With no UI on screen nobody reads the position flow; skip the emit and poll
+                // once a second, which is still precise enough for skip detection (P-05).
+                if (uiVisible) _currentPosition.value = position
+                lastPolledPositionMs = position
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastSnapshotAtMs >= 10_000L) {
                     lastSnapshotAtMs = now
-                    savePlaybackSnapshot(player.currentPosition)
+                    savePlaybackSnapshot(position)
                 }
-                delay(250)
+                delay(if (uiVisible) UI_POLL_MS else BACKGROUND_POLL_MS)
             }
         }
     }
@@ -1117,6 +1201,8 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     private companion object {
         const val PLAY_HISTORY_SIZE = 50
         const val SKIP_THRESHOLD_MS = 30_000L
+        const val UI_POLL_MS = 250L
+        const val BACKGROUND_POLL_MS = 1_000L
         const val EQ_BAND_LEVELS_KEY = "eq_band_levels"
     }
 }

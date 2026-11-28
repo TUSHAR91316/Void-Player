@@ -108,10 +108,18 @@ scratch/
 legacy_flutter/build/
 legacy_flutter/.vs/
 
-# Local Notes & Documentation
+# Local Notes, Plans & Legacy Documentation
 skil.md
 chat.md
 agent.md
+release.md
 ROADMAP.md
 F-Droid-Submission-Guide.md
 V2.4_IMPLEMENTATION_PLAN.md
+V2.5_PLAN.md
+
+# Runtime SQLite Databases & Test Coverage Reports
+*.db
+*.db-wal
+*.db-shm
+coverage*.xml

@@ -41,7 +41,7 @@
                         <TextBlock Text="AI Intelligence Hub"
                                    FontSize="28"
                                    FontWeight="Bold"
-                                   Foreground="#EDEEF0"/>
+                                   Foreground="{StaticResource VoidTextBrush}"/>
                     </StackPanel>
                     <TextBlock Text="Real-time acoustic analysis, listening persona, and mood curation"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -63,8 +63,8 @@
 
             <!-- 2. HERO LISTENING PERSONA CARD (Matches docs/screenshots/ai_hub.jpg) -->
             <Border Grid.Row="1"
-                    Background="#17191C"
-                    BorderBrush="#2A2D32"
+                    Background="{StaticResource VoidCardBrush}"
+                    BorderBrush="{StaticResource VoidBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="16"
                     Padding="28"
@@ -88,7 +88,7 @@
                                        FontWeight="Bold"
                                        Foreground="#FFB800"
                                        VerticalAlignment="Center"/>
-                            <Border Background="#2A2D32"
+                            <Border Background="{StaticResource VoidBorderBrush}"
                                     BorderBrush="#33373D"
                                     BorderThickness="1"
                                     CornerRadius="4"
@@ -96,18 +96,18 @@
                                 <TextBlock Text="{x:Bind SmlStatusBadgeText, Mode=OneWay}"
                                            FontSize="10"
                                            FontWeight="Bold"
-                                           Foreground="#3CCF8E"/>
+                                           Foreground="{StaticResource VoidAccentBrush}"/>
                             </Border>
                         </StackPanel>
 
                         <Border HorizontalAlignment="Right"
-                                Background="#1F2226"
+                                Background="{StaticResource VoidSelectedBrush}"
                                 CornerRadius="6"
                                 Padding="10,3,10,3">
                             <TextBlock Text="{x:Bind TotalPlaytimeBadgeText, Mode=OneWay}"
                                        FontSize="12"
                                        FontWeight="SemiBold"
-                                       Foreground="#A9AEB5"/>
+                                       Foreground="{StaticResource VoidTextSecondaryBrush}"/>
                         </Border>
                     </Grid>
 
@@ -141,7 +141,7 @@
                     <!-- Divider -->
                     <Border Grid.Row="2"
                             Height="1"
-                            Background="#1F2226"
+                            Background="{StaticResource VoidSelectedBrush}"
                             Margin="0,0,0,20"/>
 
                     <!-- Mood Distribution Bars & AI Suggested EQ Pill -->
@@ -188,7 +188,7 @@
                                                      Height="8"
                                                      CornerRadius="4"
                                                      Foreground="{x:Bind ColorHex}"
-                                                     Background="#1A1C20"
+                                                     Background="{StaticResource VoidSelectedBrush}"
                                                      VerticalAlignment="Center"
                                                      Margin="12,0,16,0"/>
 
@@ -207,8 +207,8 @@
                         <!-- AI Suggested EQ Pill Button (matching screenshot) -->
                         <Button Grid.Row="2"
                                 Style="{StaticResource SubtleButtonStyle}"
-                                Background="#1A1C20"
-                                BorderBrush="#2A2D32"
+                                Background="{StaticResource VoidSelectedBrush}"
+                                BorderBrush="{StaticResource VoidBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="16"
                                 Padding="16,8,16,8"
@@ -226,8 +226,8 @@
 
             <!-- 3. AI DJ SMART FLOW BANNER (Matches docs/screenshots/ai_hub.jpg) -->
             <Border Grid.Row="2"
-                    Background="#131417"
-                    BorderBrush="#1F2226"
+                    Background="{StaticResource VoidPaneBrush}"
+                    BorderBrush="{StaticResource VoidSelectedBrush}"
                     BorderThickness="1"
                     CornerRadius="12"
                     Padding="20"
@@ -244,7 +244,7 @@
                             Width="44"
                             Height="44"
                             CornerRadius="22"
-                            Background="#1A1C20"
+                            Background="{StaticResource VoidSelectedBrush}"
                             Margin="0,0,16,0"
                             VerticalAlignment="Center">
                         <FontIcon Glyph="&#xEA80;"
@@ -260,7 +260,7 @@
                         <TextBlock Text="AI DJ Smart Flow"
                                    FontSize="16"
                                    FontWeight="SemiBold"
-                                   Foreground="#EDEEF0"/>
+                                   Foreground="{StaticResource VoidTextBrush}"/>
                         <TextBlock Text="Tap to enable continuous AI smart track queue"
                                    FontSize="13"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -284,12 +284,12 @@
                     <TextBlock Text="AI Smart Categories"
                                FontSize="18"
                                FontWeight="Bold"
-                               Foreground="#EDEEF0"
+                               Foreground="{StaticResource VoidTextBrush}"
                                VerticalAlignment="Center"/>
                 </StackPanel>
                 <Border HorizontalAlignment="Right"
-                        Background="#17191C"
-                        BorderBrush="#2A2D32"
+                        Background="{StaticResource VoidCardBrush}"
+                        BorderBrush="{StaticResource VoidBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="12"
                         Padding="10,3,10,3">
@@ -400,8 +400,8 @@
 
             <Border Grid.Row="5"
                     Visibility="{x:Bind CategoryDetailsVisibility, Mode=OneWay}"
-                    Background="#131417"
-                    BorderBrush="#2A2D32"
+                    Background="{StaticResource VoidPaneBrush}"
+                    BorderBrush="{StaticResource VoidBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="12"
                     Padding="20"

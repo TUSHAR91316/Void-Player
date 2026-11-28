@@ -64,22 +64,37 @@ public sealed partial class AIHubPage : Page, INotifyPropertyChanged
         base.OnNavigatedTo(e);
         if (e.Parameter is MainViewModel vm)
         {
+            if (ViewModel != null)
+            {
+                ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            }
             ViewModel = vm;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ViewModel)));
-            ViewModel.PropertyChanged += (_, args) =>
-            {
-                if (args.PropertyName == nameof(ViewModel.AiInsights) ||
-                    args.PropertyName == nameof(ViewModel.DynamicAccentBrush))
-                {
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SubtitleStatsText)));
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TotalPlaytimeBadgeText)));
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PersonaDisplayTitle)));
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SuggestedEqText)));
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PersonaDescriptionText)));
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LibraryProfileText)));
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CategoryCountText)));
-                }
-            };
+            ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        }
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        if (ViewModel != null)
+        {
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(ViewModel.AiInsights) ||
+            args.PropertyName == nameof(ViewModel.DynamicAccentBrush))
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SubtitleStatsText)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TotalPlaytimeBadgeText)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PersonaDisplayTitle)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SuggestedEqText)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PersonaDescriptionText)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LibraryProfileText)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CategoryCountText)));
         }
     }
 

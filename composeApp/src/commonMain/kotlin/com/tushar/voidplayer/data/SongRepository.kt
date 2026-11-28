@@ -26,7 +26,7 @@ interface SongRepository {
      * Write locally selected tag edits. A blank field removes that tag, so callers must
      * prefill every field from [readSongTags]. Unsupported platforms return false.
      */
-    suspend fun updateSongTags(song: Song, edits: SongTagEdits): Boolean = false
+    suspend fun updateSongTags(song: Song, edits: SongTagEdits, coverBytes: ByteArray? = null): Boolean = false
     suspend fun toggleFavorite(songId: Long, isFav: Boolean)
     suspend fun loadLyrics(song: Song): String?
     suspend fun loadLyrics(uriString: String): String?

@@ -3,6 +3,7 @@ package com.tushar.voidplayer
 import android.app.Application
 import com.tushar.voidplayer.player.AndroidAudioPlayer
 import com.tushar.voidplayer.data.AndroidSongRepository
+import com.tushar.voidplayer.data.LibraryStore
 
 class VoidPlayerApp : Application() {
     
@@ -12,11 +13,15 @@ class VoidPlayerApp : Application() {
     lateinit var repository: AndroidSongRepository
         private set
 
+    lateinit var libraryStore: LibraryStore
+        private set
+
     override fun onCreate() {
         super.onCreate()
         instance = this
         player = AndroidAudioPlayer(this)
         repository = AndroidSongRepository(this)
+        libraryStore = LibraryStore(repository)
     }
 
     companion object {

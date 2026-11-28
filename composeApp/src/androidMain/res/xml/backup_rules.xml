@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="file" path="lyrics_cache/" />
+    <exclude domain="database" path="VoidPlayer_v2.db" />
+    <exclude domain="sharedpref" path="VoidPlayerTagMetadata.xml" />
+    <exclude domain="sharedpref" path="VoidPlayerAudioSettings.xml" />
 </full-backup-content>

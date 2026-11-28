@@ -14,6 +14,9 @@ public sealed class PlayerSettings
     public bool IsShuffle { get; set; }
     public RepeatMode RepeatMode { get; set; } = RepeatMode.Off;
     public bool IsNormalizationEnabled { get; set; } = true;
+    public ReplayGainMode ReplayGainMode { get; set; } = ReplayGainMode.Off;
+    public bool IsAutoVibeEqEnabled { get; set; }
+    public string UiTheme { get; set; } = "graphite";
     public bool IsSmartFlowEnabled { get; set; } = true;
     public string EqualizerPreset { get; set; } = "Flat";
     public double[] EqualizerBands { get; set; } = [0, 0, 0, 0, 0];

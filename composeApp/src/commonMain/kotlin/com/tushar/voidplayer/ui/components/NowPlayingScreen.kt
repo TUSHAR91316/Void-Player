@@ -33,6 +33,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,7 +70,8 @@ fun NowPlayingScreen(
     onMinimize: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleFavorite: ((Song) -> Unit)? = null,
-    onSongMetadataChanged: (Song) -> Unit = {}
+    onSongMetadataChanged: (Song) -> Unit = {},
+    onPickCoverArt: ((ByteArray?) -> Unit) -> Unit = { it(null) }
 ) {
     val isPlaying by player.isPlaying.collectAsState()
     val isShuffle by player.isShuffle.collectAsState()
@@ -317,46 +321,8 @@ fun NowPlayingScreen(
             Spacer(modifier = Modifier.height(14.dp))
 
             // --- Seek Bar Timeline ---
-            val currentPos by player.currentPosition.collectAsState()
-            var isDragging by remember { mutableStateOf(false) }
-            var dragPos by remember { mutableStateOf(0f) }
-
-            val totalDuration = if (song.duration > 0) song.duration else 1L
-            val sliderValue = if (isDragging) dragPos else currentPos.toFloat() / totalDuration.toFloat()
-
-            Slider(
-                value = sliderValue.coerceIn(0f, 1f),
-                onValueChange = {
-                    isDragging = true
-                    dragPos = it
-                },
-                onValueChangeFinished = {
-                    isDragging = false
-                    player.seekTo((dragPos * totalDuration).toLong())
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = SliderDefaults.colors(
-                    thumbColor = accentColor,
-                    activeTrackColor = accentColor,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-                )
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = formatSongTime(if (isDragging) (dragPos * totalDuration).toLong() else currentPos),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SecondaryText
-                )
-                Text(
-                    text = formatSongTime(song.duration),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SecondaryText
-                )
-            }
+            // Its own composable so the 4 Hz position updates only recompose the slider (P-04).
+            NowPlayingSeekBar(player = player, durationMs = song.duration, accentColor = accentColor)
 
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -506,10 +472,11 @@ fun NowPlayingScreen(
         EditSongTagsDialog(
             song = song,
             repository = repository,
+            onPickCoverArt = onPickCoverArt,
             onDismiss = { showTagEditor = false },
-            onSave = { edits ->
+            onSave = { edits, coverBytes ->
                 scope.launch {
-                    val saved = repository.updateSongTags(song, edits)
+                    val saved = repository.updateSongTags(song, edits, coverBytes)
                     if (saved) {
                         val bpm = edits.bpm.toIntOrNull() ?: song.bpm
                         val updated = song.copy(
@@ -519,9 +486,11 @@ fun NowPlayingScreen(
                             genre = edits.genre,
                             bpm = bpm,
                             musicalKey = edits.musicalKey,
+                            coverArt = coverBytes ?: song.coverArt,
                             acousticEnergy = com.tushar.voidplayer.utils.AiEngine.calculateAcousticEnergy(edits.genre, bpm, song.duration)
                         )
                         player.updateSongMetadata(updated)
+                        if (coverBytes != null) player.updateSongArt(song.id, coverBytes)
                         onSongMetadataChanged(updated)
                     }
                     tagSaveMessage = if (saved) "Tags saved." else "Write access was denied or unavailable for this audio file."
@@ -542,7 +511,13 @@ fun NowPlayingScreen(
 }
 
 @Composable
-private fun EditSongTagsDialog(song: Song, repository: SongRepository, onDismiss: () -> Unit, onSave: (SongTagEdits) -> Unit) {
+private fun EditSongTagsDialog(
+    song: Song,
+    repository: SongRepository,
+    onPickCoverArt: ((ByteArray?) -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (SongTagEdits, ByteArray?) -> Unit
+) {
     var title by remember(song.id) { mutableStateOf(song.title) }
     var artist by remember(song.id) { mutableStateOf(song.artist) }
     var album by remember(song.id) { mutableStateOf(song.album) }
@@ -552,6 +527,9 @@ private fun EditSongTagsDialog(song: Song, repository: SongRepository, onDismiss
     var bpm by remember(song.id) { mutableStateOf(song.bpm.takeIf { it > 0 }?.toString() ?: "") }
     var key by remember(song.id) { mutableStateOf(song.musicalKey) }
     var lyrics by remember(song.id) { mutableStateOf("") }
+    var pickedCoverBytes by remember(song.id) { mutableStateOf<ByteArray?>(null) }
+    val pickedPreview = remember(pickedCoverBytes) { pickedCoverBytes?.toImageBitmap() }
+    val currentPreview = com.tushar.voidplayer.utils.rememberSongImage(song, repository)
     // A blank field removes that tag on save, so every field must start from the file's
     // current tags. Saving stays disabled until they are read.
     var loadState by remember(song.id) { mutableStateOf(TagLoadState.Loading) }
@@ -586,6 +564,41 @@ private fun EditSongTagsDialog(song: Song, repository: SongRepository, onDismiss
                     )
                     TagLoadState.Ready -> Unit
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    val displayBitmap = pickedPreview ?: currentPreview
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.DarkGray.copy(alpha = 0.5f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (displayBitmap != null) {
+                            Image(
+                                bitmap = displayBitmap,
+                                contentDescription = "Selected album cover preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = SecondaryText)
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(onClick = { onPickCoverArt { picked -> if (picked != null) pickedCoverBytes = picked } }) {
+                            Text("Choose cover image")
+                        }
+                        if (pickedCoverBytes != null) {
+                            TextButton(onClick = { pickedCoverBytes = null }) {
+                                Text("Revert picked cover", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(title, { title = it }, label = { Text("Title") }, singleLine = true)
                 OutlinedTextField(artist, { artist = it }, label = { Text("Artist") }, singleLine = true)
                 OutlinedTextField(album, { album = it }, label = { Text("Album") }, singleLine = true)
@@ -600,7 +613,7 @@ private fun EditSongTagsDialog(song: Song, repository: SongRepository, onDismiss
         confirmButton = {
             TextButton(
                 enabled = loadState == TagLoadState.Ready,
-                onClick = { onSave(SongTagEdits(title, artist, album, year, genre, track, bpm, key, lyrics)) }
+                onClick = { onSave(SongTagEdits(title, artist, album, year, genre, track, bpm, key, lyrics), pickedCoverBytes) }
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
@@ -636,12 +649,11 @@ fun LyricsViewer(
         isLoading = false
     }
 
-    val currentPos by player.currentPosition.collectAsState()
-    val activeIndex by remember(parsedLyrics, currentPos) {
-        derivedStateOf {
-            if (parsedLyrics.isEmpty()) -1
-            else parsedLyrics.indexOfLast { it.timestampMs <= currentPos }
-        }
+    // Position is read only inside derivedStateOf, so the lyrics list recomposes when the
+    // highlighted line changes, not on every position tick (P-04).
+    val positionState = player.currentPosition.collectAsState()
+    val activeIndex by remember(parsedLyrics) {
+        derivedStateOf { activeLyricIndex(parsedLyrics, positionState.value) }
     }
 
     val listState = rememberLazyListState()
@@ -685,6 +697,7 @@ fun LyricsViewer(
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(if (isHighlighted) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
                                     .padding(vertical = 8.dp)
                                     .clickable { player.seekTo(line.timestampMs) }
                             )
@@ -696,7 +709,7 @@ fun LyricsViewer(
                             onClick = { showManualSearchDialog = true },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .size(36.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.5f))
                         ) {
@@ -722,7 +735,7 @@ fun LyricsViewer(
                             onClick = { showManualSearchDialog = true },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .size(36.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.5f))
                         ) {
@@ -1139,6 +1152,62 @@ fun SpeedAndTimerControls(
                 }
             }
         }
+    }
+}
+
+/** Index of the last line whose timestamp is at or before [positionMs], or -1. Lines are in time order. */
+internal fun activeLyricIndex(lines: List<com.tushar.voidplayer.utils.LrcLine>, positionMs: Long): Int {
+    var low = 0
+    var high = lines.size - 1
+    var result = -1
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (lines[mid].timestampMs <= positionMs) { result = mid; low = mid + 1 } else high = mid - 1
+    }
+    return result
+}
+
+@Composable
+private fun NowPlayingSeekBar(player: AudioPlayer, durationMs: Long, accentColor: Color) {
+    val currentPos by player.currentPosition.collectAsState()
+    var isDragging by remember { mutableStateOf(false) }
+    var dragPos by remember { mutableStateOf(0f) }
+
+    val totalDuration = if (durationMs > 0) durationMs else 1L
+    val sliderValue = if (isDragging) dragPos else currentPos.toFloat() / totalDuration.toFloat()
+
+    Slider(
+        value = sliderValue.coerceIn(0f, 1f),
+        onValueChange = {
+            isDragging = true
+            dragPos = it
+        },
+        onValueChangeFinished = {
+            isDragging = false
+            player.seekTo((dragPos * totalDuration).toLong())
+        },
+        modifier = Modifier.fillMaxWidth(),
+        colors = SliderDefaults.colors(
+            thumbColor = accentColor,
+            activeTrackColor = accentColor,
+            inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+        )
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = formatSongTime(if (isDragging) (dragPos * totalDuration).toLong() else currentPos),
+            style = MaterialTheme.typography.labelSmall,
+            color = SecondaryText
+        )
+        Text(
+            text = formatSongTime(durationMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = SecondaryText
+        )
     }
 }
 

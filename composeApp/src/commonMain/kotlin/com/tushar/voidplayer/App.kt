@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tushar.voidplayer.data.LibraryStore
 import com.tushar.voidplayer.data.SongRepository
 import com.tushar.voidplayer.model.Playlist
 import com.tushar.voidplayer.model.Song
@@ -29,6 +30,11 @@ import com.tushar.voidplayer.ui.components.*
 import com.tushar.voidplayer.utils.AiCategorizer
 import com.tushar.voidplayer.utils.AiEngine
 import com.tushar.voidplayer.utils.M3uPlaylistCodec
+import com.tushar.voidplayer.utils.SmlV2
+import com.tushar.voidplayer.utils.SongTextIndex
+import com.tushar.voidplayer.utils.classificationInput
+import com.tushar.voidplayer.utils.refreshCategorySongs
+import com.tushar.voidplayer.model.AiCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -57,7 +63,9 @@ fun App(
     onPickM3uImport: () -> Unit = {},
     onExportM3uFile: (String, String) -> Unit = { _, _ -> },
     importedM3u: State<M3uImportData?> = mutableStateOf(null),
-    onConsumeM3uImport: () -> Unit = {}
+    onConsumeM3uImport: () -> Unit = {},
+    libraryStore: LibraryStore? = null,
+    onPickCoverArt: ((ByteArray?) -> Unit) -> Unit = { it(null) }
 ) {
     PlatformApp(
         repository = repository,
@@ -69,7 +77,9 @@ fun App(
         onPickM3uImport = onPickM3uImport,
         onExportM3uFile = onExportM3uFile,
         importedM3u = importedM3u,
-        onConsumeM3uImport = onConsumeM3uImport
+        onConsumeM3uImport = onConsumeM3uImport,
+        libraryStore = libraryStore,
+        onPickCoverArt = onPickCoverArt
     )
 }
 
@@ -84,7 +94,9 @@ fun MobileApp(
     onPickM3uImport: () -> Unit = {},
     onExportM3uFile: (String, String) -> Unit = { _, _ -> },
     importedM3u: State<M3uImportData?> = mutableStateOf(null),
-    onConsumeM3uImport: () -> Unit = {}
+    onConsumeM3uImport: () -> Unit = {},
+    libraryStore: LibraryStore? = null,
+    onPickCoverArt: ((ByteArray?) -> Unit) -> Unit = { it(null) }
 ) {
     val currentSong by player.currentSong.collectAsState()
 
@@ -150,8 +162,21 @@ fun MobileApp(
                 }
             }
 
-            MainContent(repository, player, pickedFolderUri, statusMessage, libraryPermissionGranted, onPickFolder, displayAccent,
-                onPickM3uImport, onExportM3uFile, importedM3u, onConsumeM3uImport)
+            MainContent(
+                repository = repository,
+                player = player,
+                libraryStore = libraryStore ?: remember(repository) { LibraryStore(repository) },
+                pickedFolderUri = pickedFolderUri,
+                statusMessage = statusMessage,
+                libraryPermissionGranted = libraryPermissionGranted,
+                onPickFolder = onPickFolder,
+                accentColor = displayAccent,
+                onPickM3uImport = onPickM3uImport,
+                onExportM3uFile = onExportM3uFile,
+                importedM3u = importedM3u,
+                onConsumeM3uImport = onConsumeM3uImport,
+                onPickCoverArt = onPickCoverArt
+            )
         }
     }
 }
@@ -160,6 +185,7 @@ fun MobileApp(
 fun MainContent(
     repository: SongRepository,
     player: AudioPlayer,
+    libraryStore: LibraryStore,
     pickedFolderUri: State<String?>,
     statusMessage: String,
     libraryPermissionGranted: State<Boolean>,
@@ -168,10 +194,11 @@ fun MainContent(
     onPickM3uImport: () -> Unit,
     onExportM3uFile: (String, String) -> Unit,
     importedM3u: State<M3uImportData?>,
-    onConsumeM3uImport: () -> Unit
+    onConsumeM3uImport: () -> Unit,
+    onPickCoverArt: ((ByteArray?) -> Unit) -> Unit = { it(null) }
 ) {
-    var songs by remember { mutableStateOf(emptyList<Song>()) }
-    var playlists by remember { mutableStateOf(emptyList<Playlist>()) }
+    val songs by libraryStore.songs.collectAsState()
+    val playlists by libraryStore.playlists.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
     var debouncedSearchQuery by remember { mutableStateOf("") }
     LaunchedEffect(searchQuery) {
@@ -181,7 +208,7 @@ fun MainContent(
     val currentSong by player.currentSong.collectAsState()
     val error by player.error.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(false) }
+    val isLoading by libraryStore.isLoading.collectAsState()
     var playlistTransferMessage by remember { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
@@ -235,20 +262,10 @@ fun MainContent(
     // AI DJ Flow Toggle (owned and persisted by the player, which acts on it)
     val isAiDjFlowEnabled by player.isAiDjFlowEnabled.collectAsState()
 
-    // Load songs & playlists whenever the picked folder changes
+    // Load songs & playlists whenever the picked folder changes; config-only recreations reuse LibraryStore (P-07).
     LaunchedEffect(pickedFolderUri.value, libraryPermissionGranted.value) {
-        isLoading = true
         try {
-            val loaded = if (pickedFolderUri.value != null) {
-                repository.loadFromFolder(pickedFolderUri.value!!)
-            } else if (libraryPermissionGranted.value) {
-                repository.getSongs()
-            } else {
-                emptyList()
-            }
-            songs = loaded
-            playlists = repository.getPlaylists()
-
+            val loaded = libraryStore.ensureLoaded(pickedFolderUri.value, libraryPermissionGranted.value)
             if (player.currentSong.value == null && loaded.isNotEmpty()) {
                 player.restoreLastPlayback(loaded)
                 if (player.currentSong.value == null) player.setPlaylist(loaded)
@@ -256,8 +273,6 @@ fun MainContent(
         } catch (e: Throwable) {
             // L-1 fix: surface load errors through the player error channel rather than swallowing silently.
             e.printStackTrace()
-        } finally {
-            isLoading = false
         }
     }
 
@@ -266,29 +281,21 @@ fun MainContent(
         // Matching against a library that is still loading would report "no matches".
         if (isLoading) return@LaunchedEffect
         val entries = M3uPlaylistCodec.parse(imported.contents)
-        val matchedSongs = withContext(Dispatchers.Default) { M3uPlaylistCodec.resolve(entries, songs) }
-        if (matchedSongs.isNotEmpty()) {
-            val name = M3uPlaylistCodec.playlistNameFromFileName(imported.name).ifBlank { "Imported Playlist" }
-            val playlist = Playlist(
-                id = System.currentTimeMillis().toString(),
-                name = name,
-                songIds = matchedSongs.map { it.id }
-            )
-            playlists = playlists + playlist
-            repository.savePlaylist(playlist)
-            playlistTransferMessage = "Imported ${matchedSongs.size} tracks into $name."
+        val playlist = libraryStore.importM3uPlaylist(imported.name, entries)
+        playlistTransferMessage = if (playlist != null) {
+            "Imported ${playlist.songIds.size} tracks into ${playlist.name}."
         } else {
-            playlistTransferMessage = "No tracks from that M3U file matched the current library."
+            "No tracks from that M3U file matched the current library."
         }
         onConsumeM3uImport()
     }
 
-    // Persist favorite changes immediately
+    // Persist favorite changes immediately and sync active player track metadata (BUG-A1).
     fun onToggleFavorite(updatedSong: Song) {
-        songs = songs.map { if (it.id == updatedSong.id) updatedSong else it }
+        player.updateFavorite(updatedSong.id, updatedSong.isFavorite)
         scope.launch {
             try {
-                repository.toggleFavorite(updatedSong.id, updatedSong.isFavorite)
+                libraryStore.toggleFavorite(updatedSong)
             } catch (e: Throwable) {
                 e.printStackTrace()
             }
@@ -297,55 +304,63 @@ fun MainContent(
 
     // Playlist actions
     fun onCreatePlaylist(name: String) {
-        val newPl = Playlist(id = System.currentTimeMillis().toString(), name = name, songIds = emptyList())
-        playlists = playlists + newPl
-        scope.launch { repository.savePlaylist(newPl) }
+        scope.launch { libraryStore.createPlaylist(name) }
+    }
+
+    fun onCreatePlaylistWithSongs(name: String, playlistSongs: List<Song>) {
+        scope.launch {
+            libraryStore.createPlaylist(name, songIds = playlistSongs.map(Song::id))
+            playlistTransferMessage = "Created playlist \"$name\" with ${playlistSongs.size} songs."
+        }
     }
 
     fun onDeletePlaylist(id: String) {
-        playlists = playlists.filter { it.id != id }
-        scope.launch { repository.deletePlaylist(id) }
+        scope.launch { libraryStore.deletePlaylist(id) }
     }
 
     fun onAddSongToTargetPlaylist(playlist: Playlist, song: Song) {
-        if (!playlist.songIds.contains(song.id)) {
-            val updated = playlist.copy(songIds = playlist.songIds + song.id)
-            playlists = playlists.map { if (it.id == playlist.id) updated else it }
-            scope.launch { repository.savePlaylist(updated) }
-        }
+        scope.launch { libraryStore.addSongToPlaylist(playlist, song) }
         songToAddToPlaylist = null
     }
 
     var selectedTrackFilter by remember { mutableStateOf(0) } // 0 = All, 1 = Favorites
     var sortOrder by remember { mutableStateOf(SortOrder.TITLE) }
 
-    val filteredSongs by remember(songs, debouncedSearchQuery, selectedTrackFilter, sortOrder) {
-        derivedStateOf {
-            var list = if (selectedTrackFilter == 1) songs.filter { it.isFavorite } else songs
-            if (debouncedSearchQuery.isNotBlank()) {
-                val query = com.tushar.voidplayer.utils.SmlV2.foldForSearch(debouncedSearchQuery.trim())
-                list = list.filter {
-                    com.tushar.voidplayer.utils.SmlV2.foldForSearch(it.title).contains(query) ||
-                    com.tushar.voidplayer.utils.SmlV2.foldForSearch(it.artist).contains(query) ||
-                    com.tushar.voidplayer.utils.SmlV2.foldForSearch(it.album).contains(query)
-                }
-            }
-            when (sortOrder) {
-                SortOrder.ARTIST   -> list.sortedBy { it.artist.lowercase() }
-                SortOrder.DURATION -> list.sortedByDescending { it.duration }
-                SortOrder.TITLE    -> list.sortedBy { it.title.lowercase() }
-            }
+    // Search and sort keys are computed once per song, not on every keystroke (P-02).
+    val textIndex = remember { SongTextIndex() }
+    // Sorting only depends on the library and the order, so a new query just filters this list.
+    val sortedSongs = remember(songs, sortOrder) {
+        textIndex.retainOnly(songs)
+        when (sortOrder) {
+            SortOrder.ARTIST   -> songs.sortedBy { textIndex.sortArtist(it) }
+            SortOrder.DURATION -> songs.sortedByDescending { it.duration }
+            SortOrder.TITLE    -> songs.sortedBy { textIndex.sortTitle(it) }
+        }
+    }
+    val filteredSongs = remember(sortedSongs, debouncedSearchQuery, selectedTrackFilter) {
+        val query = SmlV2.foldForSearch(debouncedSearchQuery.trim())
+        val favoritesOnly = selectedTrackFilter == 1
+        if (!favoritesOnly && query.isEmpty()) {
+            sortedSongs
+        } else {
+            sortedSongs.filter { (!favoritesOnly || it.isFavorite) && (query.isEmpty() || textIndex.matches(it, query)) }
         }
     }
 
-    val aiCategories by produceState(initialValue = emptyList(), songs) {
+    // Classification only re-runs when a field it reads changes. A favorite toggle or artwork
+    // update keeps the categories and only swaps in the current song objects (P-01).
+    val classificationInputs = remember(songs) { songs.map { it.classificationInput() } }
+    val rawAiCategories by produceState(initialValue = emptyList<AiCategory>(), classificationInputs) {
+        val snapshot = songs
         value = withContext(Dispatchers.Default) {
-            AiCategorizer.categorize(songs)
+            AiCategorizer.categorize(snapshot)
         }
     }
+    val aiCategories = remember(rawAiCategories, songs) { refreshCategorySongs(rawAiCategories, songs) }
 
-    val favoriteCount by remember(songs) { derivedStateOf { songs.count { it.isFavorite } } }
+    val favoriteCount by libraryStore.favoriteCount.collectAsState()
 
+    CompositionLocalProvider(LocalPlaybackActiveFlow provides player.isPlaying) {
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (selectedNavTab != 3) {
@@ -380,6 +395,15 @@ fun MainContent(
                             selected = selectedTrackFilter == 1,
                             onClick = { selectedTrackFilter = 1 },
                             label = { Text("Favorites ($favoriteCount)") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accentColor,
+                                selectedLabelColor = Color.Black
+                            )
+                        )
+                        FilterChip(
+                            selected = selectedTrackFilter == 2,
+                            onClick = { selectedTrackFilter = 2 },
+                            label = { Text("Folders") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = accentColor,
                                 selectedLabelColor = Color.Black
@@ -479,8 +503,10 @@ fun MainContent(
                                 onOpenSettings = { showSettings = true },
                                 onToggleFavorite = ::onToggleFavorite,
                                 onSongMetadataChanged = { updatedSong ->
-                                    songs = songs.map { if (it.id == updatedSong.id) updatedSong else it }
-                                }
+                                    com.tushar.voidplayer.utils.ImageCache.invalidate(updatedSong.id.toString(), updatedSong.uri)
+                                    libraryStore.updateSong(updatedSong)
+                                },
+                                onPickCoverArt = onPickCoverArt
                             )
                         } else {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -490,6 +516,18 @@ fun MainContent(
                     }
 
                     // Tab 0: Library Screen
+                    selectedTrackFilter == 2 -> {
+                        FolderBrowserView(
+                            songs = sortedSongs,
+                            currentSong = currentSong,
+                            player = player,
+                            repository = repository,
+                            accentColor = accentColor,
+                            onToggleFavorite = ::onToggleFavorite,
+                            onAddToPlaylist = { songToAddToPlaylist = it },
+                            onCreatePlaylistFromFolder = ::onCreatePlaylistWithSongs
+                        )
+                    }
                     filteredSongs.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
@@ -598,6 +636,8 @@ fun MainContent(
                 containerColor = SurfaceElevated
             )
         }
+    }
+
     }
 
     playlistTransferMessage?.let { message ->

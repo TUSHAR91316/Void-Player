@@ -36,6 +36,8 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
     private bool _advancingAfterNaturalEnd;
     private string? _lastPlayedSongId;
     private bool _restorePending;
+    private double _sleepFadeMultiplier = 1.0;
+    private string? _lastAutoVibeCategory;
 
     private const int MaxConsecutiveFailures = 5;
     private const int RecentHistoryLimit = 50;
@@ -74,6 +76,12 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
     public partial bool IsNormalizationEnabled { get; set; } = true;
 
     [ObservableProperty]
+    public partial ReplayGainMode ReplayGainMode { get; set; } = ReplayGainMode.Off;
+
+    [ObservableProperty]
+    public partial bool IsAutoVibeEqEnabled { get; set; }
+
+    [ObservableProperty]
     public partial bool IsSmartFlowEnabled { get; set; } = true;
 
     [ObservableProperty]
@@ -85,17 +93,45 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
     [ObservableProperty]
     public partial double[] EqualizerBands { get; set; } = [0, 0, 0, 0, 0];
 
-    partial void OnVolumeChanged(double value)
+    private void ApplyPlayerVolume()
     {
-        if (!IsMuted)
-        {
-            _mediaPlayer.Volume = (int)(Math.Clamp(value, 0.0, 1.0) * 100);
-        }
+        double? gainDb = ReplayGainAndAutoEq.SelectGainDb(ReplayGainMode, CurrentSong?.ReplayGainTrackDb, CurrentSong?.ReplayGainAlbumDb);
+        double rgMultiplier = ReplayGainAndAutoEq.GainDbToVolumeMultiplier(gainDb);
+        _mediaPlayer.Volume = IsMuted ? 0 : (int)Math.Clamp(Math.Clamp(Volume, 0.0, 1.0) * _sleepFadeMultiplier * rgMultiplier * 100, 0, 100);
     }
 
-    partial void OnIsMutedChanged(bool value)
+    partial void OnVolumeChanged(double value) => ApplyPlayerVolume();
+
+    partial void OnIsMutedChanged(bool value) => ApplyPlayerVolume();
+
+    partial void OnReplayGainModeChanged(ReplayGainMode value) => ApplyPlayerVolume();
+
+    partial void OnIsAutoVibeEqEnabledChanged(bool value)
     {
-        _mediaPlayer.Volume = value ? 0 : (int)(Volume * 100);
+        _lastAutoVibeCategory = null;
+        if (value && CurrentSong != null)
+            ApplyAutoVibeEq(CurrentSong);
+    }
+
+    private void ApplyAutoVibeEq(SongItem song)
+    {
+        if (!IsAutoVibeEqEnabled) return;
+        string category = AiEngineService.ClassifyCategoryId(song);
+        if (string.Equals(category, _lastAutoVibeCategory, StringComparison.Ordinal)) return;
+        _lastAutoVibeCategory = category;
+        string preset = ReplayGainAndAutoEq.AutoVibePresetForCategory(category);
+        if (!string.Equals(preset, EqualizerPreset, StringComparison.OrdinalIgnoreCase))
+            SetEqualizerBands(ReplayGainAndAutoEq.BandsForPreset(preset), preset);
+    }
+
+    /// <summary>
+    /// Attenuates playback volume for sleep-timer fade-out without mutating [Volume]
+    /// or persisting the temporary fade into settings.json (BUG-W1).
+    /// </summary>
+    public void SetSleepFadeMultiplier(double multiplier)
+    {
+        _sleepFadeMultiplier = Math.Clamp(multiplier, 0.0, 1.0);
+        ApplyPlayerVolume();
     }
 
     partial void OnPlaybackRateChanged(double value)
@@ -111,7 +147,8 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
 
     public string AudioOutputDeviceStatus { get; }
 
-    public ObservableCollection<SongItem> Queue { get; } = [];
+    // Bulk replacement raises one Reset instead of one event per song (P-12).
+    public BulkObservableCollection<SongItem> Queue { get; } = [];
     public Dictionary<string, double[]> CustomEqPresets { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public event EventHandler? SongFinished;
@@ -181,14 +218,8 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
 
     public void SetQueue(IEnumerable<SongItem> songs, SongItem? startSong = null)
     {
-        Queue.Clear();
         _originalQueue.Clear();
-
-        foreach (var s in songs)
-        {
-            Queue.Add(s);
-            _originalQueue.Add(s);
-        }
+        _originalQueue.AddRange(songs);
 
         if (IsShuffle)
         {
@@ -196,6 +227,7 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
         }
         else
         {
+            Queue.ReplaceAll(_originalQueue.ToList());
             CurrentIndex = startSong != null ? Queue.IndexOf(startSong) : (Queue.Count > 0 ? 0 : -1);
         }
     }
@@ -206,13 +238,9 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
         if (restoredQueue.Length == 0) return;
         var startSong = restoredQueue.FirstOrDefault(song => string.Equals(song.Id, currentSongId, StringComparison.Ordinal))
             ?? restoredQueue[0];
-        Queue.Clear();
         _originalQueue.Clear();
-        foreach (var song in restoredQueue)
-        {
-            Queue.Add(song);
-            _originalQueue.Add(song);
-        }
+        _originalQueue.AddRange(restoredQueue);
+        Queue.ReplaceAll(restoredQueue);
         CurrentIndex = Array.IndexOf(restoredQueue, startSong);
         CurrentSong = startSong;
         CurrentPosition = TimeSpan.FromMilliseconds(Math.Max(0, positionMs));
@@ -230,6 +258,13 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
         CurrentIndex = -1;
         CurrentPosition = TimeSpan.Zero;
         TotalDuration = TimeSpan.Zero;
+    }
+
+    public void AddToQueue(SongItem song)
+    {
+        if (Queue.Contains(song)) return;
+        _originalQueue.Add(song);
+        Queue.Add(song);
     }
 
     public void RemoveFromQueue(SongItem song)
@@ -300,6 +335,8 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
             RememberPlayed(song);
             RecordPlay(song);
             _mediaPlayer.SetRate((float)PlaybackRate);
+            ApplyPlayerVolume();
+            ApplyAutoVibeEq(song);
             ApplyEqualizer();
             IsPlaying = true;
             TotalDuration = song.Duration;
@@ -642,11 +679,7 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
         {
             // Restore original queue order
             var curr = CurrentSong;
-            Queue.Clear();
-            foreach (var s in _originalQueue)
-            {
-                Queue.Add(s);
-            }
+            Queue.ReplaceAll(_originalQueue.ToList());
             CurrentIndex = curr != null ? Queue.IndexOf(curr) : -1;
         }
     }
@@ -681,11 +714,7 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
             list.Insert(0, activeSong);
         }
 
-        Queue.Clear();
-        foreach (var s in list)
-        {
-            Queue.Add(s);
-        }
+        Queue.ReplaceAll(list);
         CurrentIndex = activeSong != null ? 0 : (Queue.Count > 0 ? 0 : -1);
     }
 

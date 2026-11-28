@@ -39,9 +39,80 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
             ViewModel.UpdateMemoryStats();
             ApplySpeedButtonState(ViewModel.Player.PlaybackRate);
             ApplySleepButtonState(ViewModel.IsSleepTimerActive ? ViewModel.SleepTimerMinutesRemaining : 0);
+            ApplyThemeSelection(ViewModel.UiTheme);
+            ApplyReplayGainSelection(ViewModel.Player.ReplayGainMode);
             ApplyEqualizerSliders(ViewModel.Player.EqualizerBands);
             ApplyEqualizerPresetButtonState(ViewModel.Player.EqualizerPreset);
             RefreshCustomEqPresetButtons();
+        }
+    }
+
+    private bool _suppressThemeSelection;
+
+    private void ApplyThemeSelection(string themeKey)
+    {
+        _suppressThemeSelection = true;
+        try
+        {
+            for (int i = 0; i < ThemeComboBox.Items.Count; i++)
+            {
+                if (ThemeComboBox.Items[i] is ComboBoxItem item &&
+                    string.Equals(item.Tag?.ToString(), themeKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    ThemeComboBox.SelectedIndex = i;
+                    return;
+                }
+            }
+            ThemeComboBox.SelectedIndex = 0;
+        }
+        finally
+        {
+            _suppressThemeSelection = false;
+        }
+    }
+
+    private void OnThemeSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressThemeSelection || ViewModel == null) return;
+        if (ThemeComboBox.SelectedItem is ComboBoxItem item && item.Tag is string key)
+        {
+            ViewModel.ApplyTheme(key, persist: true);
+        }
+    }
+
+    private bool _suppressReplayGainSelection;
+
+    private void ApplyReplayGainSelection(VoidPlayer.WinUI.Services.ReplayGainMode mode)
+    {
+        _suppressReplayGainSelection = true;
+        try
+        {
+            string tag = mode.ToString();
+            for (int i = 0; i < ReplayGainComboBox.Items.Count; i++)
+            {
+                if (ReplayGainComboBox.Items[i] is ComboBoxItem item &&
+                    string.Equals(item.Tag?.ToString(), tag, StringComparison.OrdinalIgnoreCase))
+                {
+                    ReplayGainComboBox.SelectedIndex = i;
+                    return;
+                }
+            }
+            ReplayGainComboBox.SelectedIndex = 0;
+        }
+        finally
+        {
+            _suppressReplayGainSelection = false;
+        }
+    }
+
+    private void OnReplayGainSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressReplayGainSelection || ViewModel == null) return;
+        if (ReplayGainComboBox.SelectedItem is ComboBoxItem item && item.Tag is string tag &&
+            Enum.TryParse<VoidPlayer.WinUI.Services.ReplayGainMode>(tag, ignoreCase: true, out var mode))
+        {
+            ViewModel.Player.ReplayGainMode = mode;
+            ViewModel.SaveSettings();
         }
     }
 
@@ -100,18 +171,11 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
     {
         if (sender is not Button button || button.Tag is not string preset) return;
 
-        double[] bands = preset switch
-        {
-            "Bass Boost" => [8, 6, 2, 0, -1],
-            "Vocal Pop" => [-2, 1, 5, 4, 2],
-            "Electronic" => [6, 3, 0, 4, 7],
-            "Acoustic" => [3, 2, 1, 2, 3],
-            _ => [0, 0, 0, 0, 0]
-        };
+        double[] bands = VoidPlayer.WinUI.Services.ReplayGainAndAutoEq.BandsForPreset(preset);
 
         ViewModel?.Player.SetEqualizerBands(bands, preset);
         ApplyEqualizerSliders(bands);
-        SetActiveButton(button, EqFlatButton, EqBassButton, EqVocalButton, EqElectronicButton, EqAcousticButton);
+        SetActiveButton(button, EqFlatButton, EqBassButton, EqVocalButton, EqElectronicButton, EqAcousticButton, EqRockButton);
         ViewModel?.SaveSettings();
     }
 
@@ -119,7 +183,7 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
     {
         ViewModel?.Player.ResetEqualizer();
         ApplyEqualizerSliders([0, 0, 0, 0, 0]);
-        SetActiveButton(EqFlatButton, EqFlatButton, EqBassButton, EqVocalButton, EqElectronicButton, EqAcousticButton);
+        SetActiveButton(EqFlatButton, EqFlatButton, EqBassButton, EqVocalButton, EqElectronicButton, EqAcousticButton, EqRockButton);
         ViewModel?.SaveSettings();
     }
 
@@ -128,7 +192,7 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
         if (Eq60Slider == null || Eq230Slider == null || Eq910Slider == null || Eq36kSlider == null || Eq14kSlider == null) return;
         var bands = new[] { Eq60Slider.Value, Eq230Slider.Value, Eq910Slider.Value, Eq36kSlider.Value, Eq14kSlider.Value };
         ViewModel?.Player.SetEqualizerBands(bands, "Custom");
-        SetActiveButton(null, EqFlatButton, EqBassButton, EqVocalButton, EqElectronicButton, EqAcousticButton);
+        SetActiveButton(null, EqFlatButton, EqBassButton, EqVocalButton, EqElectronicButton, EqAcousticButton, EqRockButton);
         ViewModel?.SaveSettings();
     }
 
@@ -150,10 +214,11 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
             "Vocal Pop" => EqVocalButton,
             "Electronic" => EqElectronicButton,
             "Acoustic" => EqAcousticButton,
+            "Rock" => EqRockButton,
             "Flat" => EqFlatButton,
             _ => null
         };
-        SetActiveButton(selected, EqFlatButton, EqBassButton, EqVocalButton, EqElectronicButton, EqAcousticButton);
+        SetActiveButton(selected, EqFlatButton, EqBassButton, EqVocalButton, EqElectronicButton, EqAcousticButton, EqRockButton);
     }
 
     private void ApplySpeedButtonState(double speed)

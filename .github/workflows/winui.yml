@@ -1,20 +1,60 @@
 name: Windows desktop
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, v2]
+    tags: ['V*']
+    paths:
+      - 'desktop-winui/**'
+      - 'desktop-winui.Tests/**'
+      - 'test-fixtures/**'
+      - '.github/workflows/winui.yml'
   pull_request:
+    paths:
+      - 'desktop-winui/**'
+      - 'desktop-winui.Tests/**'
+      - 'test-fixtures/**'
+      - '.github/workflows/winui.yml'
   workflow_dispatch:
+
+concurrency:
+  group: winui-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/v2' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:
+    name: Build WinUI 3 & Run Unit Tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: |
+            desktop-winui/VoidPlayer.WinUI.csproj
+            desktop-winui.Tests/VoidPlayer.WinUI.Tests.csproj
       - name: Build WinUI app
         run: dotnet build desktop-winui/VoidPlayer.WinUI.csproj -c Release -p:Platform=x64
-      - name: Run desktop unit tests
-        run: dotnet test desktop-winui.Tests/VoidPlayer.WinUI.Tests.csproj -c Release -p:Platform=x64
+      - name: Run desktop unit tests with coverage
+        run: dotnet test desktop-winui.Tests/VoidPlayer.WinUI.Tests.csproj -c Release --collect:"XPlat Code Coverage" --settings desktop-winui.Tests/coverage.runsettings --logger "trx;LogFileName=test-results.trx"
+      - name: Upload test and coverage results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winui-test-results
+          retention-days: 7
+          path: desktop-winui.Tests/TestResults/
+      - name: Publish self-contained WinUI package on tags
+        if: startsWith(github.ref, 'refs/tags/V') || github.event_name == 'workflow_dispatch'
+        run: dotnet publish desktop-winui/VoidPlayer.WinUI.csproj -c Release -p:Platform=x64 --no-build
+      - name: Upload published Windows build
+        if: startsWith(github.ref, 'refs/tags/V') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: winui-release-x64
+          retention-days: 14
+          path: desktop-winui/bin/Release/net10.0-windows10.0.26100.0/win-x64/publish/

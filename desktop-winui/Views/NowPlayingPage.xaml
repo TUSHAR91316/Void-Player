@@ -44,7 +44,7 @@
                 <TextBlock Text="Now Playing"
                            FontSize="18"
                            FontWeight="SemiBold"
-                           Foreground="#EDEEF0"
+                           Foreground="{StaticResource VoidTextBrush}"
                            VerticalAlignment="Center"/>
             </StackPanel>
 
@@ -54,13 +54,13 @@
                         Spacing="12"
                         VerticalAlignment="Center">
                 <!-- Dynamic Hi-Res Codec Badge -->
-                <Border BorderBrush="#2A2D32"
+                <Border BorderBrush="{StaticResource VoidBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="6"
                         Padding="12,6,12,6">
                     <TextBlock Text="{x:Bind ViewModel.Player.CurrentSong.CodecBadge, Mode=OneWay, FallbackValue=''}"
                                FontSize="12"
-                               Foreground="#EDEEF0"
+                               Foreground="{StaticResource VoidTextBrush}"
                                VerticalAlignment="Center"/>
                 </Border>
             </StackPanel>
@@ -90,8 +90,8 @@
                         <Border Width="340"
                                 Height="340"
                                 CornerRadius="8"
-                                Background="#17191C"
-                                BorderBrush="#2A2D32"
+                                Background="{StaticResource VoidCardBrush}"
+                                BorderBrush="{StaticResource VoidBorderBrush}"
                                 BorderThickness="1"
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center">
@@ -111,7 +111,7 @@
 
                                 <!-- Acoustic Waveform Visualizer (AM Waveform design matching screenshot) -->
                                 <Grid Visibility="{x:Bind LyricsVisibility, Mode=OneWay}"
-                                      Background="#131417"
+                                      Background="{StaticResource VoidPaneBrush}"
                                       Padding="20">
                                     <StackPanel VerticalAlignment="Center"
                                                 HorizontalAlignment="Center"
@@ -123,19 +123,19 @@
                                                     Spacing="4">
                                             <Border Width="3"
                                                     Height="24"
-                                                    Background="#EDEEF0"
+                                                    Background="{StaticResource VoidTextBrush}"
                                                     CornerRadius="1"/>
                                             <Border Width="3"
                                                     Height="42"
-                                                    Background="#EDEEF0"
+                                                    Background="{StaticResource VoidTextBrush}"
                                                     CornerRadius="1"/>
                                             <Border Width="3"
                                                     Height="68"
-                                                    Background="#EDEEF0"
+                                                    Background="{StaticResource VoidTextBrush}"
                                                     CornerRadius="1"/>
                                             <Border Width="3"
                                                     Height="96"
-                                                    Background="#EDEEF0"
+                                                    Background="{StaticResource VoidTextBrush}"
                                                     CornerRadius="1"/>
                                             <Border Width="3"
                                                     Height="130"
@@ -151,15 +151,15 @@
                                                     CornerRadius="1"/>
                                             <Border Width="3"
                                                     Height="80"
-                                                    Background="#EDEEF0"
+                                                    Background="{StaticResource VoidTextBrush}"
                                                     CornerRadius="1"/>
                                             <Border Width="3"
                                                     Height="50"
-                                                    Background="#EDEEF0"
+                                                    Background="{StaticResource VoidTextBrush}"
                                                     CornerRadius="1"/>
                                             <Border Width="3"
                                                     Height="70"
-                                                    Background="#EDEEF0"
+                                                    Background="{StaticResource VoidTextBrush}"
                                                     CornerRadius="1"/>
                                             <Border Width="3"
                                                     Height="110"
@@ -175,15 +175,15 @@
                                                     CornerRadius="1"/>
                                             <Border Width="3"
                                                     Height="75"
-                                                    Background="#EDEEF0"
+                                                    Background="{StaticResource VoidTextBrush}"
                                                     CornerRadius="1"/>
                                             <Border Width="3"
                                                     Height="40"
-                                                    Background="#EDEEF0"
+                                                    Background="{StaticResource VoidTextBrush}"
                                                     CornerRadius="1"/>
                                             <Border Width="3"
                                                     Height="20"
-                                                    Background="#EDEEF0"
+                                                    Background="{StaticResource VoidTextBrush}"
                                                     CornerRadius="1"/>
                                         </StackPanel>
                                         <TextBlock Text="Acoustic Waveform Active"
@@ -206,7 +206,7 @@
                             <TextBlock Text="{x:Bind ViewModel.Player.CurrentSong.Title, Mode=OneWay, FallbackValue='No Track Selected'}"
                                        FontSize="22"
                                        FontWeight="Bold"
-                                       Foreground="#EDEEF0"
+                                       Foreground="{StaticResource VoidTextBrush}"
                                        TextAlignment="Center"
                                        TextWrapping="Wrap"/>
                             <TextBlock Text="{x:Bind ViewModel.Player.CurrentSong.Artist, Mode=OneWay, FallbackValue='Unknown Artist'}"
@@ -319,8 +319,8 @@
                     </StackPanel>
 
                     <!-- BOTTOM TABS: Cover | Lyrics | Queue | Speed & Specs -->
-                    <Border Background="#131417"
-                            BorderBrush="#2A2D32"
+                    <Border Background="{StaticResource VoidPaneBrush}"
+                            BorderBrush="{StaticResource VoidBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
                             Padding="3"
@@ -398,8 +398,8 @@
                     <StackPanel Spacing="16"
                                 Visibility="{x:Bind CoverVisibility, Mode=OneWay}">
                         <!-- Audio Codec Card Header -->
-                        <Border Background="#131417"
-                                BorderBrush="#2A2D32"
+                        <Border Background="{StaticResource VoidPaneBrush}"
+                                BorderBrush="{StaticResource VoidBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="12"
                                 Padding="18">
@@ -414,7 +414,7 @@
                                         <TextBlock Text="Audio Codec &amp; Stream Info"
                                                    FontSize="15"
                                                    FontWeight="SemiBold"
-                                                   Foreground="#EDEEF0"
+                                                   Foreground="{StaticResource VoidTextBrush}"
                                                    VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <Border HorizontalAlignment="Right"
@@ -431,7 +431,7 @@
                                 </Grid>
 
                                 <Border Height="1"
-                                        Background="#1F2226"/>
+                                        Background="{StaticResource VoidSelectedBrush}"/>
 
                                 <!-- Codec Properties Grid -->
                                 <Grid RowSpacing="10"
@@ -456,7 +456,7 @@
                                                FontSize="13"/>
                                     <TextBlock Grid.Row="0"
                                                Grid.Column="1"
-                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.StreamProfile, Mode=OneWay, FallbackValue='—'}"
+                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.StreamProfile, Mode=OneWay, FallbackValue='â€”'}"
                                                FontWeight="SemiBold"
                                                FontSize="13"/>
 
@@ -467,7 +467,7 @@
                                                FontSize="13"/>
                                     <TextBlock Grid.Row="1"
                                                Grid.Column="1"
-                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.FormattedBitrate, Mode=OneWay, FallbackValue='—'}"
+                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.FormattedBitrate, Mode=OneWay, FallbackValue='â€”'}"
                                                FontWeight="SemiBold"
                                                FontSize="13"/>
 
@@ -478,7 +478,7 @@
                                                FontSize="13"/>
                                     <TextBlock Grid.Row="2"
                                                Grid.Column="1"
-                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.FormattedSampleRate, Mode=OneWay, FallbackValue='—'}"
+                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.FormattedSampleRate, Mode=OneWay, FallbackValue='â€”'}"
                                                FontWeight="SemiBold"
                                                FontSize="13"/>
 
@@ -489,7 +489,7 @@
                                                FontSize="13"/>
                                     <TextBlock Grid.Row="3"
                                                Grid.Column="1"
-                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.ChannelsDescription, Mode=OneWay, FallbackValue='—'}"
+                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.ChannelsDescription, Mode=OneWay, FallbackValue='â€”'}"
                                                FontWeight="SemiBold"
                                                FontSize="13"/>
 
@@ -500,7 +500,7 @@
                                                FontSize="13"/>
                                     <TextBlock Grid.Row="4"
                                                Grid.Column="1"
-                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.FormattedBitDepth, Mode=OneWay, FallbackValue='—'}"
+                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.FormattedBitDepth, Mode=OneWay, FallbackValue='â€”'}"
                                                FontWeight="SemiBold"
                                                FontSize="13"/>
 
@@ -511,7 +511,7 @@
                                                FontSize="13"/>
                                     <TextBlock Grid.Row="5"
                                                Grid.Column="1"
-                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.FormattedFileSize, Mode=OneWay, FallbackValue='—'}"
+                                               Text="{x:Bind ViewModel.Player.CurrentSong.CodecInfo.FormattedFileSize, Mode=OneWay, FallbackValue='â€”'}"
                                                FontWeight="SemiBold"
                                                FontSize="13"/>
                                 </Grid>
@@ -519,8 +519,8 @@
                         </Border>
 
                         <!-- Up Next Preview Card -->
-                        <Border Background="#131417"
-                                BorderBrush="#2A2D32"
+                        <Border Background="{StaticResource VoidPaneBrush}"
+                                BorderBrush="{StaticResource VoidBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="12"
                                 Padding="18">
@@ -529,7 +529,7 @@
                                     <TextBlock Text="Up Next"
                                                FontSize="15"
                                                FontWeight="SemiBold"
-                                               Foreground="#EDEEF0"/>
+                                               Foreground="{StaticResource VoidTextBrush}"/>
                                     <Button HorizontalAlignment="Right"
                                             Style="{StaticResource SubtleButtonStyle}"
                                             Click="OnQueueTabClick">
@@ -572,8 +572,8 @@
                     </StackPanel>
 
                     <!-- PANEL 2: LYRICS MODE (Live Acoustic Lyrics Sheet) -->
-                    <Border Background="#131417"
-                            BorderBrush="#2A2D32"
+                    <Border Background="{StaticResource VoidPaneBrush}"
+                            BorderBrush="{StaticResource VoidBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="12"
                             Padding="24"
@@ -589,21 +589,21 @@
                                     <TextBlock Text="Lyrics"
                                                FontSize="16"
                                                FontWeight="SemiBold"
-                                               Foreground="#EDEEF0"/>
+                                               Foreground="{StaticResource VoidTextBrush}"/>
                                 </StackPanel>
                                 <Border HorizontalAlignment="Right"
-                                        Background="#1A1C20"
+                                        Background="{StaticResource VoidSelectedBrush}"
                                         CornerRadius="4"
                                         Padding="8,2,8,2">
                                     <TextBlock Text="{x:Bind LyricsStatusText, Mode=OneWay}"
                                                FontSize="11"
                                                FontWeight="Bold"
-                                               Foreground="#3CCF8E"/>
+                                               Foreground="{StaticResource VoidAccentBrush}"/>
                                 </Border>
                             </Grid>
 
                             <Border Height="1"
-                                    Background="#1F2226"/>
+                                    Background="{StaticResource VoidSelectedBrush}"/>
 
                             <ScrollViewer MaxHeight="360"
                                           HorizontalScrollBarVisibility="Disabled"
@@ -619,8 +619,8 @@
                     </Border>
 
                     <!-- PANEL 3: QUEUE MODE (Full Interactive Queue) -->
-                    <Border Background="#131417"
-                            BorderBrush="#2A2D32"
+                    <Border Background="{StaticResource VoidPaneBrush}"
+                            BorderBrush="{StaticResource VoidBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="12"
                             Padding="20"
@@ -636,7 +636,7 @@
                                     <TextBlock Text="Now Playing Queue"
                                                FontSize="16"
                                                FontWeight="SemiBold"
-                                               Foreground="#EDEEF0"/>
+                                               Foreground="{StaticResource VoidTextBrush}"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="6">
                                     <TextBlock Text="{x:Bind QueueCountText, Mode=OneWay}"
@@ -655,7 +655,7 @@
                             </Grid>
 
                             <Border Height="1"
-                                    Background="#1F2226"/>
+                                    Background="{StaticResource VoidSelectedBrush}"/>
 
                             <ListView ItemsSource="{x:Bind ViewModel.Player.Queue, Mode=OneWay}"
                                       MaxHeight="450"
@@ -719,8 +719,8 @@
                     <StackPanel Spacing="16"
                                 Visibility="{x:Bind SpecsVisibility, Mode=OneWay}">
                         <!-- Playback Speed Card -->
-                        <Border Background="#131417"
-                                BorderBrush="#2A2D32"
+                        <Border Background="{StaticResource VoidPaneBrush}"
+                                BorderBrush="{StaticResource VoidBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="12"
                                 Padding="18">
@@ -734,7 +734,7 @@
                                     <TextBlock Text="Playback Speed"
                                                FontSize="15"
                                                FontWeight="SemiBold"
-                                               Foreground="#EDEEF0"
+                                               Foreground="{StaticResource VoidTextBrush}"
                                                VerticalAlignment="Center"/>
                                 </StackPanel>
 
@@ -791,8 +791,8 @@
                         </Border>
 
                         <!-- Hardware Audio Pipeline Specs Card -->
-                        <Border Background="#131417"
-                                BorderBrush="#2A2D32"
+                        <Border Background="{StaticResource VoidPaneBrush}"
+                                BorderBrush="{StaticResource VoidBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="12"
                                 Padding="18">
@@ -806,12 +806,12 @@
                                     <TextBlock Text="Hardware Audio Pipeline"
                                                FontSize="15"
                                                FontWeight="SemiBold"
-                                               Foreground="#EDEEF0"
+                                               Foreground="{StaticResource VoidTextBrush}"
                                                VerticalAlignment="Center"/>
                                 </StackPanel>
 
                                 <Border Height="1"
-                                        Background="#1F2226"/>
+                                        Background="{StaticResource VoidSelectedBrush}"/>
 
                                 <Grid RowSpacing="10"
                                       ColumnSpacing="16">
@@ -836,7 +836,7 @@
                                                Text="{x:Bind ViewModel.Player.AudioPipelineStatus, Mode=OneWay}"
                                                FontWeight="SemiBold"
                                                FontSize="12"
-                                               Foreground="#3CCF8E"/>
+                                               Foreground="{StaticResource VoidAccentBrush}"/>
 
                                     <TextBlock Grid.Row="1"
                                                Grid.Column="0"

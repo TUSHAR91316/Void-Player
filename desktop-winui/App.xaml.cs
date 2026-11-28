@@ -69,7 +69,7 @@ public partial class App : Application
             window.DispatcherQueue.TryEnqueue(() => { window.QueueFileActivation(paths); window.Activate(); });
     }
 
-    private static void WriteCrashLog(string message)
+    internal static void WriteCrashLog(string message)
     {
         var directory = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

@@ -15,11 +15,23 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.compose.runtime.mutableStateOf
 import androidx.activity.result.ActivityResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
+
+    // The player only publishes 4 Hz position updates while this screen is visible (P-05).
+    override fun onStart() {
+        super.onStart()
+        VoidPlayerApp.instance.player.setUiVisible(true)
+    }
+
+    override fun onStop() {
+        VoidPlayerApp.instance.player.setUiVisible(false)
+        super.onStop()
+    }
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,8 +63,13 @@ class MainActivity : ComponentActivity() {
                         if (pendingWriteResult === continuation) pendingWriteResult = null
                     }
                     try {
-                        val request = MediaStore.createWriteRequest(contentResolver, listOf(uri))
-                        mediaStoreWriteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val request = MediaStore.createWriteRequest(contentResolver, listOf(uri))
+                            mediaStoreWriteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                        } else {
+                            pendingWriteResult = null
+                            if (continuation.isActive) continuation.resume(false)
+                        }
                     } catch (error: Throwable) {
                         pendingWriteResult = null
                         if (continuation.isActive) continuation.resume(false)
@@ -67,6 +84,26 @@ class MainActivity : ComponentActivity() {
         val statusMsg = mutableStateOf(if (savedUri != null) "Restored Folder" else "Ready")
         val importedM3u = mutableStateOf<M3uImportData?>(null)
         var pendingM3uExport: String? = null
+        var pendingCoverCallback: ((ByteArray?) -> Unit)? = null
+        val coverPickerLauncher = registerForActivityResult(
+            ActivityResultContracts.PickVisualMedia()
+        ) { uri ->
+            val callback = pendingCoverCallback
+            pendingCoverCallback = null
+            if (uri == null || callback == null) {
+                callback?.invoke(null)
+                return@registerForActivityResult
+            }
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                val processed = runCatching {
+                    contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?.let { ArtworkStore.downsampleToJpeg(it) ?: it }
+                }.getOrNull()
+                withContext(Dispatchers.Main) {
+                    callback(processed)
+                }
+            }
+        }
         val m3uOpenLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 try {
@@ -155,6 +192,7 @@ class MainActivity : ComponentActivity() {
             App(
                 repository = app.repository,
                 player = app.player,
+                libraryStore = app.libraryStore,
                 pickedFolderUri = pickedFolderUri,
                 statusMessage = statusMsg.value,
                 libraryPermissionGranted = libraryPermissionGranted,
@@ -167,7 +205,15 @@ class MainActivity : ComponentActivity() {
                     m3uSaveLauncher.launch(fileName)
                 },
                 importedM3u = importedM3u,
-                onConsumeM3uImport = { importedM3u.value = null }
+                onConsumeM3uImport = { importedM3u.value = null },
+                onPickCoverArt = { callback ->
+                    pendingCoverCallback = callback
+                    coverPickerLauncher.launch(
+                        androidx.activity.result.PickVisualMediaRequest(
+                            ActivityResultContracts.PickVisualMedia.ImageOnly
+                        )
+                    )
+                }
             )
         }
     }

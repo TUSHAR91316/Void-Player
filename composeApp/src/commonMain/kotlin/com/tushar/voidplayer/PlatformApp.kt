@@ -2,6 +2,7 @@ package com.tushar.voidplayer
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import com.tushar.voidplayer.data.LibraryStore
 import com.tushar.voidplayer.data.SongRepository
 import com.tushar.voidplayer.player.AudioPlayer
 
@@ -20,5 +21,7 @@ expect fun PlatformApp(
     onPickM3uImport: () -> Unit,
     onExportM3uFile: (String, String) -> Unit,
     importedM3u: State<M3uImportData?>,
-    onConsumeM3uImport: () -> Unit
+    onConsumeM3uImport: () -> Unit,
+    libraryStore: LibraryStore? = null,
+    onPickCoverArt: ((ByteArray?) -> Unit) -> Unit = { it(null) }
 )

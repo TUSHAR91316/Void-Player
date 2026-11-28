@@ -63,20 +63,34 @@ public static class MemoryOptimizer
     /// Saves extracted cover art data to disk thumbnail cache with hashing.
     /// Avoids keeping raw byte arrays in memory.
     /// </summary>
+    private const int MaxArtBytes = 10 * 1024 * 1024;
+    private const long MaxArtCacheTotalBytes = 50L * 1024L * 1024L;
+
     public static string? SaveArtToCache(byte[]? artData, string albumKey)
     {
-        if (artData == null || artData.Length == 0) return null;
+        if (artData == null || artData.Length == 0 || artData.Length > MaxArtBytes) return null;
 
         try
         {
+            Directory.CreateDirectory(CacheDirectory);
             using var sha = SHA256.Create();
-            byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(albumKey));
-            string hashStr = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant()[..16];
+            byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(albumKey ?? string.Empty));
+            string hashStr = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant()[..32];
             string targetPath = Path.Combine(CacheDirectory, $"{hashStr}.jpg");
 
             if (!File.Exists(targetPath))
             {
-                File.WriteAllBytes(targetPath, artData);
+                string tempPath = Path.Combine(CacheDirectory, $"{hashStr}.{Guid.NewGuid():N}.tmp");
+                try
+                {
+                    File.WriteAllBytes(tempPath, artData);
+                    File.Move(tempPath, targetPath, overwrite: true);
+                }
+                finally
+                {
+                    if (File.Exists(tempPath)) try { File.Delete(tempPath); } catch { }
+                }
+                PruneArtCache();
             }
             return targetPath;
         }
@@ -84,5 +98,30 @@ public static class MemoryOptimizer
         {
             return null;
         }
+    }
+
+    private static void PruneArtCache()
+    {
+        try
+        {
+            var files = new DirectoryInfo(CacheDirectory).GetFiles("*.jpg");
+            long total = 0;
+            foreach (var f in files) total += f.Length;
+            if (total <= MaxArtCacheTotalBytes) return;
+
+            Array.Sort(files, (a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
+            foreach (var f in files)
+            {
+                if (total <= MaxArtCacheTotalBytes) break;
+                long len = f.Length;
+                try
+                {
+                    f.Delete();
+                    total -= len;
+                }
+                catch { }
+            }
+        }
+        catch { }
     }
 }

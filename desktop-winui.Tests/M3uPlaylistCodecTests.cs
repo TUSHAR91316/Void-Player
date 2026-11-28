@@ -26,6 +26,13 @@ public sealed class M3uPlaylistCodecTests
         Assert.Single(parsedNegative);
         Assert.Null(parsedNegative[0].DurationSeconds);
         Assert.Equal("Negative Time", parsedNegative[0].Title);
+
+        // #EXTINF header missing comma leaves title/duration untouched and does not throw
+        var parsedNoComma = M3uPlaylistCodec.Parse("#EXTINF:123\r\npath/to/plain.mp3");
+        Assert.Single(parsedNoComma);
+        Assert.Equal("path/to/plain.mp3", parsedNoComma[0].Location);
+        Assert.Equal("", parsedNoComma[0].Title);
+        Assert.Null(parsedNoComma[0].DurationSeconds);
     }
 
     [Fact]

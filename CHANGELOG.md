@@ -2,7 +2,33 @@
 
 Notable changes to Void Player are recorded here. This file covers source changes; an entry does not imply that a release has been published.
 
-## [2.4.0] — In preparation
+## [2.5.0-pre] — 2026-11-28
+
+### Added
+
+- Read-only ReplayGain (`Off`, `Track`, `Album`) tag parsing for `REPLAYGAIN_TRACK_GAIN` and `REPLAYGAIN_ALBUM_GAIN` with playback volume scaling on Android (`jaudiotagger`) and Windows (`TagLibSharp`).
+- Opt-in Auto-vibe EQ that matches track mood categories to equalizer presets on track transitions.
+- Android tag editor album cover picker (`PickVisualMedia`) with preview and revert controls.
+- Folder Browser view on Android (`Folders` Library filter with breadcrumb navigation) and Windows (`Folders` sidebar tree), supporting Play, Shuffle, Add to Queue, and Create Playlist.
+- SQLite Storage v2 (`VoidDatabaseHelper` with FTS4 on Android; `SqliteLibraryStore` via `Microsoft.Data.Sqlite` with FTS5 on Windows) with one-time migration from v2.4 SharedPreferences and JSON stores.
+- Windows Classic obsidian appearance theme option alongside Graphite in Settings.
+- Accessibility audit checklist (`docs/ACCESSIBILITY.md`), screen-reader improvements (48 dp lyric search targets, polite live-region announcements, WinUI automation labels), and localization resource scaffolds (`composeResources/values/strings.xml`, `desktop-winui/Strings/en-US/Resources.resw`).
+- 20,000-track benchmark fixtures and expanded unit tests across domain, storage, folder tree, and DSP modules.
+
+### Changed
+
+- Library and UI performance pass: application-scoped `LibraryStore` with O(1) ID updates on Android, batched `BulkObservableCollection` updates and async startup loading on Windows, artwork miss sentinels, 128 px thumbnail downsampling, and isolated SeekBar/LiveWaveform recomposition scopes.
+- Renamed "Audio Normalization" / "Dynamic Audio Leveling & Normalization" to "Dynamic compressor" on both platforms.
+- Updated stable AndroidX and WinUI SDK dependencies while keeping AGP `8.13.2`, Kotlin `2.3.21`, Compose Multiplatform `1.11.1`, and Media3 `1.11.1` for reproducible F-Droid builds.
+
+### Fixed
+
+- Android playback queue favorite sync, lyrics cache invalidation after tag edits, and paused waveform animation overhead.
+- Windows sleep-timer fade multiplier decoupling, page navigation event listener cleanup, and library collection churn.
+- Android `lintRelease` MediaStore API-30 guard and ExoPlayer `@OptIn(UnstableApi)` compliance.
+- Security hardening: HTTPS and host allowlist validation for update downloads, 512 KiB/1 MiB response size caps on update and lyrics requests, Android backup exclusions for local databases and metadata, `MediaSession` caller validation in `PlaybackService`, FTS5 query sanitization, and bounded atomic artwork caching on Windows.
+
+## [2.4.0] — 2026-11-08
 
 ### Added
 
@@ -19,7 +45,7 @@ Notable changes to Void Player are recorded here. This file covers source change
 - Shared Kotlin/C# SLM fixtures covering key conversion, scoring, bias, and radio deduplication.
 - Paused queue and position restoration after the music library loads on Android and Windows.
 - Accent-insensitive debounced library search on both platforms.
-- A v2.4 progress report documenting implementation status, open work, and the planned completion sequence: [V2.4_PROGRESS.md](V2.4_PROGRESS.md).
+- Internal v2.4 codebase audit and implementation tracking.
 
 ### Changed
 
@@ -72,4 +98,4 @@ Notable changes to Void Player are recorded here. This file covers source change
 
 ## [2.3.0]
 
-See [release.md](release.md) for the published 2.3 release notes.
+Convergence & SML Audio Intelligence release for Android 16 and Windows WinUI 3 Desktop.

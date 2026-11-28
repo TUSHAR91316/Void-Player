@@ -22,6 +22,7 @@ object LrclibApi {
     private const val BASE_URL = "https://lrclib.net/api"
     private val USER_AGENT = "VoidPlayer/${com.tushar.voidplayer.BuildConfig.VERSION_NAME} (https://github.com/TUSHAR91316/Void-Player)"
     private const val TIMEOUT_MS = 5000
+    private const val MAX_RESPONSE_BYTES = 1024 * 1024
 
     /**
      * Attempts to fetch exact matched lyrics for the given track metadata.
@@ -34,6 +35,7 @@ object LrclibApi {
     ): LyricsSearchResult? = withContext(Dispatchers.IO) {
         if (trackName.isBlank() || artistName.isBlank()) return@withContext null
 
+        var connection: HttpURLConnection? = null
         try {
             val cleanTitle = cleanSearchTerm(trackName)
             val cleanArtist = cleanSearchTerm(artistName)
@@ -50,7 +52,7 @@ object LrclibApi {
             }
 
             val url = URL("$BASE_URL/get?$params")
-            val connection = (url.openConnection() as HttpURLConnection).apply {
+            connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json")
@@ -60,7 +62,8 @@ object LrclibApi {
 
             val responseCode = connection.responseCode
             if (responseCode == HttpURLConnection.HTTP_OK) {
-                val responseText = connection.inputStream.bufferedReader().use { it.readText() }
+                val responseText = UpdateChecker.readBoundedText(connection.inputStream, MAX_RESPONSE_BYTES)
+                    ?: return@withContext null
                 val json = JSONObject(responseText)
                 return@withContext parseJsonResult(json)
             } else if (responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
@@ -82,6 +85,8 @@ object LrclibApi {
             }
         } catch (e: Throwable) {
             Log.w(TAG, "Failed to get lyrics from LRCLIB: ${e.message}")
+        } finally {
+            connection?.disconnect()
         }
         null
     }
@@ -94,11 +99,12 @@ object LrclibApi {
         if (cleanQuery.isBlank()) return@withContext emptyList()
 
         val results = mutableListOf<LyricsSearchResult>()
+        var connection: HttpURLConnection? = null
         try {
             val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
             val url = URL("$BASE_URL/search?q=$encodedQuery")
 
-            val connection = (url.openConnection() as HttpURLConnection).apply {
+            connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json")
@@ -107,15 +113,19 @@ object LrclibApi {
             }
 
             if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                val responseText = connection.inputStream.bufferedReader().use { it.readText() }
-                val jsonArray = JSONArray(responseText)
-                for (i in 0 until jsonArray.length()) {
-                    val item = jsonArray.getJSONObject(i)
-                    parseJsonResult(item)?.let { results.add(it) }
+                val responseText = UpdateChecker.readBoundedText(connection.inputStream, MAX_RESPONSE_BYTES)
+                if (responseText != null) {
+                    val jsonArray = JSONArray(responseText)
+                    for (i in 0 until jsonArray.length()) {
+                        val item = jsonArray.getJSONObject(i)
+                        parseJsonResult(item)?.let { results.add(it) }
+                    }
                 }
             }
         } catch (e: Throwable) {
             Log.w(TAG, "Failed to search lyrics on LRCLIB: ${e.message}")
+        } finally {
+            connection?.disconnect()
         }
         results
     }

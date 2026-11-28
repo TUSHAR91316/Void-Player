@@ -15,8 +15,8 @@
 [![F-Droid](https://img.shields.io/badge/F--Droid-Available-3DDC84?style=flat-square&logo=fdroid&logoColor=white)](https://f-droid.org/en/packages/com.tushar.voidplayer/)
 [![Microsoft Store](https://img.shields.io/badge/Microsoft_Store-Void_Player-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://www.microsoft.com/store/productId/9PCPXRSJ02RS?ocid=libraryshare)
 [![GitHub Release](https://img.shields.io/github/v/release/TUSHAR91316/Void-Player?style=flat-square&logo=github)](https://github.com/TUSHAR91316/Void-Player/releases/latest)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
-[![Compose Multiplatform](https://img.shields.io/badge/Compose_Multiplatform-1.7-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://www.jetbrains.com/lp/compose-multiplatform/)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
+[![Compose Multiplatform](https://img.shields.io/badge/Compose_Multiplatform-1.11-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://www.jetbrains.com/lp/compose-multiplatform/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](./LICENSE)
 [![Android](https://img.shields.io/badge/Android-8.0+-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/store/productId/9PCPXRSJ02RS?ocid=libraryshare)
@@ -50,10 +50,10 @@
 
 Void Player uses a persistent four-tab bottom navigation bar so that the active tab is always reachable without interrupting playback:
 
-- **Library** — Full song list with favorites filter, text search across title, artist, and album, column sorting (Title / Artist / Duration), and folder picker.
+- **Library** — All tracks, Favorites, and hierarchical **Folders** view with search across title, artist, and album, sorting (Title / Artist / Duration), folder Play/Shuffle/Queue/Playlist actions, and SAF folder picker.
 - **AI Hub** — Void AI Insights ("My Vibe Wrapped"), AI DJ Smart Flow, and automatic mood-based collections.
-- **Playlists** — Create, manage, and play custom playlists backed by local persistent storage.
-- **Now Playing** — Dedicated full-screen player with immersive artwork gradient, gesture controls, lyrics, queue, and speed controls.
+- **Playlists** — Create, manage, import/export (M3U/M3U8), and play custom playlists backed by local SQLite storage.
+- **Now Playing** — Dedicated full-screen player with dynamic accent gradient, gesture controls, lyrics (`LiveRegion` accessibility support), live editable queue, ID3/FLAC tag & cover editor, and speed controls.
 
 A floating Mini-Player Pill sits above the navigation bar, displaying the current track title, artist, a live progress line, quick play/pause and next-track buttons, and expanding to the full Now Playing screen on tap.
 
@@ -82,19 +82,20 @@ Void Player features an embedded Small Machine Learning (SML) audio intelligence
 
 ### Audio Quality & Hardware DSP
 
-- **Hardware Audio DSP & Equalizer** — Native integration with Android `android.media.audiofx.Equalizer` and `android.media.audiofx.BassBoost` (0–1000 strength), featuring persistent audio presets (*Flat*, *Bass Boost*, *Vocal Pop*, *Electronic*, *Rock*, *Acoustic*), custom band levels, and dynamics processing.
+- **Hardware Audio DSP & Equalizer** — Native integration with Android `android.media.audiofx.Equalizer`, `BassBoost` (0–1000 strength), `DynamicsProcessing` (**Dynamic compressor**), plus WinUI 3 LibVLC 5-band Equalizer and **Dynamic compressor**; custom preset management (save, rename, delete, JSON import/export).
+- **ReplayGain & Auto-vibe EQ** — Read-only `REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_ALBUM_GAIN` volume scaling (`Off` / `Track` / `Album`) and opt-in Auto-vibe EQ that switches presets to match each track's SML category.
 - **Hi-Res Codec Detection** — Identifies FLAC (24-bit/96kHz lossless), WAV (uncompressed PCM), AAC HD, OGG/Opus, and MP3 (up to 320 kbps) directly from file streams and headers.
 - **Codec Inspector** — View real measured bitrates, bit depths, sample rates, channels, and container formats powered by native metadata extractors and TagLib.
-- **Dual-Engine Synchronized Lyrics** — Real-time LRC synchronized lyrics engine with auto-scroll and tap-to-seek:
-  - Reads local `.lrc` files in the song folder.
-  - Automatically fetches missing lyrics via the privacy-friendly LRCLIB database, storing them permanently in local offline cache (`lyrics_cache/`) for future playback.
-- **Gentle Sleep Timer** — Set a custom countdown timer; the final 20 seconds gently fade volume to zero before pausing.
+- **Dual-Engine Synchronized Lyrics** — Real-time LRC synchronized lyrics engine with `[offset:]` support, auto-scroll, and tap-to-seek:
+  - Reads local `.lrc` files or embedded `USLT` / `LYRICS` tags.
+  - Optional (off by default) privacy-friendly LRCLIB lookup with local offline cache (`lyrics_cache/`).
+- **Gentle Sleep Timer** — Set a custom countdown timer or end-of-song stop; the final 20 seconds gently fade volume to zero before pausing.
 
 ### Persistence and Data
 
-- Custom playlists, favorite tracks, hardware equalizer configurations, and playback states are stored locally in `SharedPreferences` (Android) or typed JSON app data files (Windows).
-- The last selected music folder is remembered and reloaded automatically on launch.
-- 100% offline and private: no cloud syncing, no data harvesting.
+- Songs, FTS4/FTS5 search indexes, tag caches, favorites, playlists, and listening statistics are stored locally in SQLite (`VoidPlayer_v2.db` on Android; `voidplayer_v2.db` on Windows) alongside app settings.
+- Graphites and Classic (high-contrast obsidian) appearance themes are supported on both Android and Windows.
+- 100% offline and private: no cloud syncing, no telemetry, no analytics.
 
 ### Back Navigation
 
@@ -114,16 +115,17 @@ A cross-platform `PlatformBackHandler` intercepts system back gestures and keys 
 
 | Layer | Android Mobile | Windows Desktop |
 |---|---|---|
-| Language | Kotlin 2.x | C# / .NET 10 |
-| UI Framework | Compose Multiplatform 1.7 (Material 3) | WinUI 3 / Windows App SDK 2.4 (Mica) |
-| Audio Engine | AndroidX Media3 / ExoPlayer | Windows Media Player API / WinUI Audio |
-| Audio DSP | Android AudioFX (BassBoost, Equalizer) | Native Software Equalizer & Dynamics |
+| Language | Kotlin 2.3 | C# / .NET 10 |
+| UI Framework | Compose Multiplatform 1.11 (Material 3) | WinUI 3 / Windows App SDK 2.7 |
+| Audio Engine | AndroidX Media3 / ExoPlayer 1.11 | LibVLCSharp.WinUI 3.10 |
+| Audio DSP | Android AudioFX (`BassBoost`, `Equalizer`, `DynamicsProcessing`) | LibVLC 5-Band Equalizer & Compressor + ReplayGain |
 | AI / ML Engine | Embedded SML Vector Space Engine | Embedded SML Vector Space Engine |
-| Metadata Parser | Android MediaMetadataRetriever / SAF | TagLibSharp (ID3v2, FLAC, Vorbis) |
-| Lyrics Provider | Local LRC + LRCLIB Offline Cache | Local LRC + LRCLIB Offline Cache |
-| Minimum OS Version | Android 8.0 (API 26) | Windows 10 Build 19041+ / Windows 11 |
-| Target OS Version | Android 16 (API 36, Baklava) | Windows 11 (24H2 / SDK 10.0.26100.0) |
-| Packaging | F-Droid APK, Signed Release APK (GitHub) | Microsoft Store MSIX |
+| Storage | SQLite + FTS4 (`VoidDatabaseHelper`) | SQLite + FTS5 (`Microsoft.Data.Sqlite`) |
+| Metadata Parser | Android `MediaMetadataRetriever` / `jaudiotagger` | `TagLibSharp` (ID3v2, FLAC, Vorbis) |
+| Lyrics Provider | Local `.lrc` / Embedded + Optional LRCLIB | Local `.lrc` + Optional LRCLIB |
+| Minimum OS Version | Android 8.0 (API 26) | Windows 10 Build 17763+ / Windows 11 |
+| Target OS Version | Android 16 (API 36) | Windows 11 (SDK 10.0.26100.0) |
+| Packaging | F-Droid APK, Signed Release APK (GitHub) | Microsoft Store MSIX / Portable WinUI Build |
 
 ---
 
@@ -150,27 +152,23 @@ A cross-platform `PlatformBackHandler` intercepts system back gestures and keys 
 
 ## Building from Source
 
-Prerequisites: JDK 21, Android SDK API 35, Android Studio Ladybug or newer.
+Prerequisites:
+- **Android**: JDK 21, Android SDK API 36, Android Studio Ladybug or newer.
+- **Windows**: .NET 10 SDK and Windows 11 SDK (`10.0.26100.0`).
 
 ```bash
 # Clone the v2 branch
 git clone -b v2 https://github.com/TUSHAR91316/Void-Player.git
 cd Void-Player
 
-# Android — debug build on connected device or emulator
-./gradlew :composeApp:installDebug
+# Android — run unit tests, lint, and signed release APK
+./gradlew :composeApp:testDebugUnitTest :composeApp:lintRelease :composeApp:assembleRelease
 
-# Android — signed release APK
-./gradlew :composeApp:assembleRelease
+# Windows — run domain unit tests
+dotnet test desktop-winui.Tests/VoidPlayer.WinUI.Tests.csproj -c Release
 
-# Desktop — run locally
-./gradlew :composeApp:run
-
-# Desktop — produce MSI installer and portable executable
-./gradlew :composeApp:packageMsi :composeApp:createDistributable
-
-# Run unit tests
-./gradlew check
+# Windows — build Release binary (x64)
+dotnet build desktop-winui/VoidPlayer.WinUI.csproj -c Release -p:Platform=x64
 ```
 
 ---
@@ -180,22 +178,23 @@ cd Void-Player
 ```
 Void-Player/
 ├── composeApp/
-│   ├── commonMain/        # Shared Compose UI, player interface, data models, and utilities
-│   │   ├── ui/
-│   │   │   ├── components/    # BottomNavBar, MiniPlayerPill, NowPlayingScreen, AiHubScreen,
-│   │   │   │                  # PlaylistsScreen, SongList, Header, SettingsDialog
-│   │   │   └── theme/         # Material 3 dark color scheme and surface tokens
-│   │   ├── model/             # Song, Playlist, AiCategory immutable data models
-│   │   ├── player/            # AudioPlayer interface, RepeatMode, and PlayerState
-│   │   ├── data/              # SongRepository interface and local storage abstraction
-│   │   └── utils/             # SML AiEngine, AiCategorizer, LrcParser, AudioMetadataUtils,
-│   │                          # SleepTimerManager, ImageCache, MemoryUtils
-│   └── androidMain/       # Android: ExoPlayer, MediaSession, AudioFX DSP, SAF scanning, Palette
-└── desktop-winui/         # Windows Desktop: Native WinUI 3, Windows App SDK, TagLibSharp, Mica
-    ├── Views/             # ShellPage, LibraryView, AiHubView, NowPlayingView, SettingsView
-    ├── ViewModels/        # Reactive MVVM ViewModels with CommunityToolkit.Mvvm
-    ├── Services/          # AudioPlayerService, AiEngineService, TagLib MetadataService
-    └── Package.appxmanifest # MSIX identity and capabilities
+│   ├── commonMain/
+│   │   ├── App.kt                              # Root Compose container, navigation & folder views
+│   │   ├── model/                              # Immutable data models (Song, Playlist, AiCategory)
+│   │   ├── player/                             # Common AudioPlayer interface & EQ/DSP state
+│   │   ├── data/                               # SongRepository, LibraryStore, LegacyMigrationPlanner
+│   │   ├── ui/                                 # NowPlayingScreen, FolderBrowser, SettingsDialog, themes
+│   │   └── utils/                              # SML AiEngine, AiCategorizer, AudioDspHelpers,
+│   │                                           # FolderTreeBuilder, LibraryIndex, LrcParser, ImageCache
+│   └── androidMain/                            # ExoPlayer, MediaSession, AudioFX DSP, VoidDatabaseHelper,
+│                                               # AndroidTagEditor, SAF scanner
+├── desktop-winui/                              # Native WinUI 3 Desktop App (.NET 10 / Windows App SDK)
+│   ├── Views/                                  # SongsPage, AlbumsPage, FoldersPage, AIHubPage,
+│   │                                           # NowPlayingPage, SettingsPage
+│   ├── ViewModels/                             # MainViewModel (search, themes, playback state)
+│   └── Services/                               # AudioPlayerService, LibraryService, SqliteLibraryStore,
+│                                               # FolderTree, ReplayGainAndAutoEq, AiEngineService
+└── desktop-winui.Tests/                        # xUnit domain & SQLite test suite
 ```
 
 ---

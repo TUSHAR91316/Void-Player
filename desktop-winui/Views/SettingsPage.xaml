@@ -133,7 +133,26 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- Audio Normalization Switch -->
+                    <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Text="Appearance theme" FontSize="13" FontWeight="Medium"/>
+                            <TextBlock Text="Switch between Graphite studio dark and high-contrast Classic obsidian." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <ComboBox x:Name="ThemeComboBox"
+                                  Grid.Column="1"
+                                  MinWidth="130"
+                                  AutomationProperties.Name="Appearance theme"
+                                  SelectionChanged="OnThemeSelectionChanged"
+                                  VerticalAlignment="Center">
+                            <ComboBoxItem Content="Graphite" Tag="graphite"/>
+                            <ComboBoxItem Content="Classic" Tag="classic"/>
+                        </ComboBox>
+                    </Grid>
+                    <!-- Dynamic Compressor Switch -->
                     <Grid Margin="0,4,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -141,7 +160,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0"
                                     Spacing="2">
-                            <TextBlock Text="Dynamic Audio Leveling &amp; Normalization"
+                            <TextBlock Text="Dynamic compressor"
                                        FontSize="13"
                                        FontWeight="Medium"/>
                             <TextBlock Text="Smooths volume variations across different tracks and albums automatically."
@@ -150,11 +169,38 @@
                         </StackPanel>
                         <ToggleSwitch x:Name="NormalizationToggle"
                                       Grid.Column="1"
+                                      AutomationProperties.Name="Dynamic compressor"
                                       IsOn="{x:Bind ViewModel.Player.IsNormalizationEnabled, Mode=TwoWay}"
                                       Toggled="OnNormalizationToggled"
                                       OnContent="Active"
                                       OffContent="Off"
                                       VerticalAlignment="Center"/>
+                    </Grid>
+                    <!-- ReplayGain Mode -->
+                    <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Text="ReplayGain"
+                                       FontSize="13"
+                                       FontWeight="Medium"/>
+                            <TextBlock Text="Applies embedded REPLAYGAIN_TRACK_GAIN / ALBUM_GAIN tags to balance track loudness."
+                                       FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <ComboBox x:Name="ReplayGainComboBox"
+                                  Grid.Column="1"
+                                  MinWidth="120"
+                                  AutomationProperties.Name="ReplayGain mode"
+                                  SelectionChanged="OnReplayGainSelectionChanged"
+                                  VerticalAlignment="Center">
+                            <ComboBoxItem Content="Off" Tag="Off"/>
+                            <ComboBoxItem Content="Track" Tag="Track"/>
+                            <ComboBoxItem Content="Album" Tag="Album"/>
+                        </ComboBox>
                     </Grid>
                     <Grid Margin="0,4,0,0">
                         <Grid.ColumnDefinitions>
@@ -303,7 +349,7 @@
                                     Spacing="8">
                             <FontIcon Glyph="&#xE73E;"
                                       FontSize="13"
-                                      Foreground="#3CCF8E"/>
+                                      Foreground="{StaticResource VoidAccentBrush}"/>
                             <TextBlock Text="Workstation GC mode active (aggressive compact client heap)"
                                        FontSize="13"/>
                         </StackPanel>
@@ -311,7 +357,7 @@
                                     Spacing="8">
                             <FontIcon Glyph="&#xE73E;"
                                       FontSize="13"
-                                      Foreground="#3CCF8E"/>
+                                      Foreground="{StaticResource VoidAccentBrush}"/>
                             <TextBlock Text="{x:Bind ViewModel.Player.AudioPipelineStatus, Mode=OneWay}"
                                        FontSize="13"/>
                         </StackPanel>
@@ -319,7 +365,7 @@
                                     Spacing="8">
                             <FontIcon Glyph="&#xE73E;"
                                       FontSize="13"
-                                      Foreground="#3CCF8E"/>
+                                      Foreground="{StaticResource VoidAccentBrush}"/>
                             <TextBlock Text="UI virtualization active (only visible items allocated in memory)"
                                        FontSize="13"/>
                         </StackPanel>
@@ -327,7 +373,7 @@
                                     Spacing="8">
                             <FontIcon Glyph="&#xE73E;"
                                       FontSize="13"
-                                      Foreground="#3CCF8E"/>
+                                      Foreground="{StaticResource VoidAccentBrush}"/>
                             <TextBlock Text="Sub-millisecond 32x32 dynamic palette extractor with caching"
                                        FontSize="13"/>
                         </StackPanel>
@@ -345,6 +391,7 @@
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource SubtleButtonStyle}"
+                                AutomationProperties.Name="Refresh memory stats"
                                 Click="OnRefreshStatsClick">
                             <FontIcon Glyph="&#xE72C;"
                                       FontSize="14"/>
@@ -390,6 +437,22 @@
                                FontSize="13"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
 
+                    <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Text="Auto-vibe EQ" FontSize="13" FontWeight="Medium"/>
+                            <TextBlock Text="Automatically match the 5-band equalizer preset when a track changes mood category." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <ToggleSwitch Grid.Column="1"
+                                      AutomationProperties.Name="Auto-vibe EQ"
+                                      IsOn="{x:Bind ViewModel.Player.IsAutoVibeEqEnabled, Mode=TwoWay}"
+                                      OnContent="On"
+                                      OffContent="Off"
+                                      VerticalAlignment="Center"/>
+                    </Grid>
                     <!-- Presets Pills -->
                     <StackPanel Orientation="Horizontal"
                                 Spacing="8">
@@ -424,6 +487,13 @@
                         <Button x:Name="EqAcousticButton"
                                 Content="Acoustic"
                                 Tag="Acoustic"
+                                Click="OnEqualizerPresetClick"
+                                Style="{StaticResource VoidPillButtonStyle}"
+                                Padding="12,5,12,5"
+                                FontSize="12"/>
+                        <Button x:Name="EqRockButton"
+                                Content="Rock"
+                                Tag="Rock"
                                 Click="OnEqualizerPresetClick"
                                 Style="{StaticResource VoidPillButtonStyle}"
                                 Padding="12,5,12,5"
@@ -550,14 +620,14 @@
                         <TextBlock Text="About Void Player"
                                    FontSize="16"
                                    FontWeight="SemiBold"/>
-                        <Border Background="#1F2226"
+                        <Border Background="{StaticResource VoidSelectedBrush}"
                                 CornerRadius="4"
                                 Padding="6,2,6,2"
                                 VerticalAlignment="Center">
                             <TextBlock Text="{x:Bind ViewModel.AppVersion, Mode=OneWay}"
                                        FontSize="10"
                                        FontWeight="Bold"
-                                       Foreground="#3CCF8E"/>
+                                       Foreground="{StaticResource VoidAccentBrush}"/>
                         </Border>
                     </StackPanel>
                     <TextBlock Text="{x:Bind ViewModel.AppVersion, Mode=OneWay}"

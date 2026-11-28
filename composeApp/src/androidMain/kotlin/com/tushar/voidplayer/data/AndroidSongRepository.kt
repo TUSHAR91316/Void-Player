@@ -17,7 +17,13 @@ import org.json.JSONObject
 
 class AndroidSongRepository(private val context: Context) : SongRepository {
 
-    private data class SafAudioFile(val uri: android.net.Uri, val name: String, val lastModified: Long, val sizeBytes: Long)
+    private data class SafAudioFile(
+        val uri: android.net.Uri,
+        val name: String,
+        val lastModified: Long,
+        val sizeBytes: Long,
+        val folderPath: String = ""
+    )
     private data class MediaStoreFile(val song: Song, val modified: Long, val path: String?)
     private data class CachedTags(
         val modified: Long,
@@ -27,7 +33,9 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
         val artist: String = "",
         val album: String = "",
         val duration: Long = 0L,
-        val genre: String = ""
+        val genre: String = "",
+        val replayGainTrackDb: Float? = null,
+        val replayGainAlbumDb: Float? = null
     )
 
     // SharedPreferences are already in memory once the repository exists, so this is a cheap
@@ -43,10 +51,55 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
     private val playlistPrefs = context.getSharedPreferences("VoidPlayer_Playlists", Context.MODE_PRIVATE)
     private val settingsPrefs = context.getSharedPreferences("VoidPlayerAudioSettings", Context.MODE_PRIVATE)
     private val tagCachePrefs = context.getSharedPreferences("VoidPlayerTagMetadata", Context.MODE_PRIVATE)
+    private val db: VoidDatabaseHelper by lazy {
+        VoidDatabaseHelper.getInstance(context).also { helper ->
+            runCatching { helper.migrateFromLegacyIfNeeded(::buildLegacyMigrationSnapshot) }
+        }
+    }
     private val tagCacheLock = Any()
-    private val tagCache = loadTagCache()
+    private val tagCache by lazy { loadTagCache() }
     private val tagEditor by lazy { AndroidTagEditor(context) }
     private val favoritesLock = Any()
+
+    private fun buildLegacyMigrationSnapshot(): LegacyMigrationSnapshot {
+        val rawFavs = prefs.getStringSet("favorite_ids", emptySet()) ?: emptySet()
+        val rawPlaylists = playlistPrefs.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap()
+        val legacyTags = mutableListOf<LegacyTagEntry>()
+        val tagJson = runCatching { JSONObject(tagCachePrefs.getString("tag_cache", "{}") ?: "{}") }.getOrNull()
+        tagJson?.keys()?.forEach { key ->
+            val item = tagJson.optJSONObject(key) ?: return@forEach
+            val modified = item.optLong("modified", 0L)
+            if (modified > 0L) {
+                legacyTags += LegacyTagEntry(
+                    key = key,
+                    modified = modified,
+                    bpm = item.optInt("bpm", 0),
+                    musicalKey = item.optString("key", ""),
+                    title = item.optString("title", ""),
+                    artist = item.optString("artist", ""),
+                    album = item.optString("album", ""),
+                    duration = item.optLong("duration", 0L),
+                    genre = item.optString("genre", ""),
+                    rgTrackDb = if (item.has("rgTrack")) item.optDouble("rgTrack").toFloat().takeIf { it.isFinite() } else null,
+                    rgAlbumDb = if (item.has("rgAlbum")) item.optDouble("rgAlbum").toFloat().takeIf { it.isFinite() } else null
+                )
+            }
+        }
+        val statsMap = mutableMapOf<Long, com.tushar.voidplayer.utils.ListeningStats>()
+        val statsJson = runCatching { JSONObject(settingsPrefs.getString("sml_listening_stats", "{}") ?: "{}") }.getOrNull()
+        statsJson?.keys()?.forEach { k ->
+            val id = k.toLongOrNull() ?: return@forEach
+            val item = statsJson.optJSONObject(k) ?: return@forEach
+            statsMap[id] = com.tushar.voidplayer.utils.ListeningStats(
+                plays = item.optInt("plays"),
+                completions = item.optInt("completions"),
+                skips = item.optInt("skips"),
+                repeats = item.optInt("repeats"),
+                lastPlayedEpochMillis = item.optLong("lastPlayed")
+            )
+        }
+        return LegacyMigrationPlanner.buildSnapshot(rawFavs, rawPlaylists, legacyTags, statsMap)
+    }
 
     override suspend fun isOnlineLyricsEnabled(): Boolean = withContext(Dispatchers.IO) {
         settingsPrefs.getBoolean("online_lyrics_enabled", false)
@@ -57,19 +110,12 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
     }
 
     private fun getFavoriteIds(): Set<String> {
-        return prefs.getStringSet("favorite_ids", emptySet()) ?: emptySet()
+        return db.getFavoriteIds().map(Long::toString).toSet()
     }
 
     override suspend fun toggleFavorite(songId: Long, isFav: Boolean) = withContext(Dispatchers.IO) {
-        // Rapid toggles run concurrently on IO; serialize the read-modify-write.
         synchronized(favoritesLock) {
-            val current = getFavoriteIds().toMutableSet()
-            if (isFav) {
-                current.add(songId.toString())
-            } else {
-                current.remove(songId.toString())
-            }
-            prefs.edit().putStringSet("favorite_ids", current).apply()
+            db.setFavorite(songId, isFav)
         }
     }
 
@@ -78,40 +124,15 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
     // ------------------------------------------------------------------
 
     override suspend fun getPlaylists(): List<Playlist> = withContext(Dispatchers.IO) {
-        val allKeys = playlistPrefs.all
-        val list = mutableListOf<Playlist>()
-        for ((key, value) in allKeys) {
-            if (key.startsWith("pl_") && value is String) {
-                val id = key.removePrefix("pl_")
-                val playlist = runCatching {
-                    val json = JSONObject(value)
-                    val ids = json.optJSONArray("songIds")
-                    Playlist(id, json.optString("name", "Playlist"),
-                        (0 until (ids?.length() ?: 0)).mapNotNull { ids?.optLong(it) })
-                }.getOrElse {
-                    // Migrate the legacy "Name:::id1,id2" representation in place.
-                    val parts = value.split(":::", limit = 2)
-                    Playlist(id, parts.getOrNull(0)?.ifBlank { "Playlist" } ?: "Playlist",
-                        parts.getOrNull(1).orEmpty().split(',').mapNotNull(String::toLongOrNull))
-                }
-                list.add(playlist)
-                if (!value.trimStart().startsWith("{")) {
-                    playlistPrefs.edit().putString(key, playlist.toJson()).apply()
-                }
-            }
-        }
-        list
+        db.getPlaylists()
     }
 
     override suspend fun savePlaylist(playlist: Playlist) = withContext(Dispatchers.IO) {
-        val key = "pl_${playlist.id}"
-        val value = playlist.toJson()
-        playlistPrefs.edit().putString(key, value).apply()
+        db.savePlaylist(playlist)
     }
 
     override suspend fun deletePlaylist(playlistId: String) = withContext(Dispatchers.IO) {
-        val key = "pl_$playlistId"
-        playlistPrefs.edit().remove(key).apply()
+        db.deletePlaylist(playlistId)
     }
 
     // ------------------------------------------------------------------
@@ -137,6 +158,9 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             projectionList.add(MediaStore.Audio.Media.GENRE)
         }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            projectionList.add(MediaStore.Audio.Media.RELATIVE_PATH)
+        }
         val projection = projectionList.toTypedArray()
 
         val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
@@ -154,6 +178,9 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
                 val genreColumn    = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                     cursor.getColumnIndex(MediaStore.Audio.Media.GENRE)
                 } else -1
+                val relPathColumn  = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+                } else -1
 
                 val modifiedColumn = cursor.getColumnIndex(modifiedColumnName)
                 @Suppress("DEPRECATION")
@@ -165,6 +192,10 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
                     val album    = cursor.getString(albumColumn)?.takeIf { it.isNotBlank() } ?: "Unknown Album"
                     val duration = cursor.getLong(durationColumn)
                     val genre    = if (genreColumn >= 0) cursor.getString(genreColumn)?.takeIf { it.isNotBlank() } ?: "" else ""
+                    val modified = if (modifiedColumn >= 0) cursor.getLong(modifiedColumn) else 0L
+                    val path = if (pathColumn >= 0) cursor.getString(pathColumn) else null
+                    val relPath = if (relPathColumn >= 0) cursor.getString(relPathColumn) else null
+                    val folderPath = normalizeFolderPath(relPath, path)
 
                     val contentUri = ContentUris.withAppendedId(
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id
@@ -184,10 +215,9 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
                             isFavorite = favIds.contains(id.toString()),
                             genre = genre,
                             bpm = 0,
-                            acousticEnergy = energy
+                            acousticEnergy = energy,
+                            folderPath = folderPath
                     )
-                    val modified = if (modifiedColumn >= 0) cursor.getLong(modifiedColumn) else 0L
-                    val path = if (pathColumn >= 0) cursor.getString(pathColumn) else null
                     mediaFiles.add(MediaStoreFile(song, modified, path))
                 }
             }
@@ -201,6 +231,7 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
             }
         }
         persistTagCache()
+        runCatching { db.replaceSongsSnapshot(songs) }
         songs
     }
 
@@ -238,6 +269,7 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
             }
         }
         persistTagCache()
+        runCatching { db.replaceSongsSnapshot(songs) }
         songs
     }
 
@@ -262,7 +294,10 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
                 genre = cached.genre,
                 bpm = bpm,
                 musicalKey = cached.key,
-                acousticEnergy = com.tushar.voidplayer.utils.AiEngine.calculateAcousticEnergy(cached.genre, bpm, cached.duration)
+                acousticEnergy = com.tushar.voidplayer.utils.AiEngine.calculateAcousticEnergy(cached.genre, bpm, cached.duration),
+                replayGainTrackDb = cached.replayGainTrackDb,
+                replayGainAlbumDb = cached.replayGainAlbumDb,
+                folderPath = file.folderPath
             )
         }
         var title  = fileName.substringBeforeLast('.').takeIf { it.isNotBlank() } ?: "Unknown"
@@ -297,11 +332,13 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
         val tags = tagEditor.read(file.uri, displayName = fileName, maxCopyBytes = SCAN_TAG_COPY_LIMIT_BYTES)
         bpm = tags?.bpm?.toIntOrNull() ?: bpm
         val musicalKey = tags?.key.orEmpty()
+        val rgTrack = tags?.replayGainTrackDb
+        val rgAlbum = tags?.replayGainAlbumDb
         val energy = com.tushar.voidplayer.utils.AiEngine.calculateAcousticEnergy(genre, bpm, duration)
 
         if (file.lastModified > 0L) putCachedTags(
             "saf:$id",
-            CachedTags(file.lastModified, bpm, musicalKey, title, artist, album, duration, genre)
+            CachedTags(file.lastModified, bpm, musicalKey, title, artist, album, duration, genre, rgTrack, rgAlbum)
         )
         return Song(
             id       = id,
@@ -315,7 +352,10 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
             genre    = genre,
             bpm      = bpm,
             musicalKey = musicalKey,
-            acousticEnergy = energy
+            acousticEnergy = energy,
+            replayGainTrackDb = rgTrack,
+            replayGainAlbumDb = rgAlbum,
+            folderPath = file.folderPath
         )
     }
 
@@ -328,11 +368,17 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
         } else null
         val bpm = cached?.bpm ?: tags?.bpm?.toIntOrNull() ?: song.bpm
         val musicalKey = cached?.key ?: tags?.key.orEmpty()
-        if (cached == null && modified > 0L) putCachedTags(key, CachedTags(modified, bpm, musicalKey, song.title, song.artist, song.album, song.duration, song.genre))
+        val rgTrack = cached?.replayGainTrackDb ?: tags?.replayGainTrackDb
+        val rgAlbum = cached?.replayGainAlbumDb ?: tags?.replayGainAlbumDb
+        if (cached == null && modified > 0L) {
+            putCachedTags(key, CachedTags(modified, bpm, musicalKey, song.title, song.artist, song.album, song.duration, song.genre, rgTrack, rgAlbum))
+        }
         return song.copy(
             bpm = bpm,
             musicalKey = musicalKey,
-            acousticEnergy = com.tushar.voidplayer.utils.AiEngine.calculateAcousticEnergy(song.genre, bpm, song.duration)
+            acousticEnergy = com.tushar.voidplayer.utils.AiEngine.calculateAcousticEnergy(song.genre, bpm, song.duration),
+            replayGainTrackDb = rgTrack,
+            replayGainAlbumDb = rgAlbum
         )
     }
 
@@ -350,28 +396,37 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
 
     private fun loadTagCache(): MutableMap<String, CachedTags> = synchronized(tagCacheLock) {
         val result = mutableMapOf<String, CachedTags>()
-        val json = runCatching { JSONObject(tagCachePrefs.getString("tag_cache", "{}") ?: "{}") }.getOrNull() ?: return@synchronized result
-        json.keys().forEach { key ->
-            val item = json.optJSONObject(key) ?: return@forEach
-            val modified = item.optLong("modified", 0L)
-            if (modified > 0L) result[key] = CachedTags(
-                modified, item.optInt("bpm", 0), item.optString("key", ""),
-                item.optString("title", ""), item.optString("artist", ""), item.optString("album", ""),
-                item.optLong("duration", 0L), item.optString("genre", "")
-            )
+        runCatching {
+            db.loadTagCache().forEach { (key, item) ->
+                result[key] = CachedTags(
+                    item.modified, item.bpm, item.musicalKey,
+                    item.title, item.artist, item.album,
+                    item.duration, item.genre,
+                    item.rgTrackDb, item.rgAlbumDb
+                )
+            }
         }
         result
     }
 
     private fun persistTagCache() {
         val snapshot = synchronized(tagCacheLock) { tagCache.toMap() }
-        val json = JSONObject()
-        snapshot.entries.toList().takeLast(5000).forEach { (key, value) ->
-            json.put(key, JSONObject().put("modified", value.modified).put("bpm", value.bpm).put("key", value.key)
-                .put("title", value.title).put("artist", value.artist).put("album", value.album)
-                .put("duration", value.duration).put("genre", value.genre))
+        val entries = snapshot.entries.toList().takeLast(5000).map { (key, value) ->
+            LegacyTagEntry(
+                key = key,
+                modified = value.modified,
+                bpm = value.bpm,
+                musicalKey = value.key,
+                title = value.title,
+                artist = value.artist,
+                album = value.album,
+                duration = value.duration,
+                genre = value.genre,
+                rgTrackDb = value.replayGainTrackDb,
+                rgAlbumDb = value.replayGainAlbumDb
+            )
         }
-        tagCachePrefs.edit().putString("tag_cache", json.toString()).apply()
+        runCatching { db.saveTagEntries(entries) }
     }
 
     /** SAF IDs are negative SHA-256-derived values, separate from positive MediaStore IDs. */
@@ -481,7 +536,11 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
         }
     }
 
-    override suspend fun updateSongTags(song: Song, edits: com.tushar.voidplayer.model.SongTagEdits): Boolean {
+    override suspend fun updateSongTags(
+        song: Song,
+        edits: com.tushar.voidplayer.model.SongTagEdits,
+        coverBytes: ByteArray?
+    ): Boolean {
         val uri = android.net.Uri.parse(song.uri)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && uri.authority == MediaStore.AUTHORITY) {
             if (!MediaStoreWriteAccess.request(uri)) return false
@@ -496,11 +555,18 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
             bpm = edits.bpm,
             key = edits.musicalKey,
             lyrics = edits.lyrics
-        ))
+        ), coverBytes = coverBytes)
         if (saved) {
             val cacheKey = if (song.id < 0L) "saf:${song.id}" else "media:${song.id}"
             synchronized(tagCacheLock) { tagCache.remove(cacheKey) }
             persistTagCache()
+            // Keep lyrics cache consistent with tag edits so edited embedded lyrics are not masked (BUG-A2).
+            val cachedLrc = java.io.File(lyricsCacheDir, "${song.id}.lrc")
+            if (edits.lyrics.isNotBlank()) {
+                runCatching { cachedLrc.writeText(edits.lyrics) }
+            } else if (cachedLrc.exists()) {
+                runCatching { cachedLrc.delete() }
+            }
         }
         return saved
     }
@@ -625,17 +691,25 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
         com.tushar.voidplayer.utils.UpdateChecker.checkForUpdates(context)
     }
 
+    private fun normalizeFolderPath(relativePath: String?, directPath: String?): String {
+        val raw = relativePath?.takeIf { it.isNotBlank() }
+            ?: directPath?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }
+            ?: return ""
+        return raw.replace('\\', '/').trim('/')
+    }
+
     private fun collectAudioFilesIterative(
         treeUri: android.net.Uri,
         audioFiles: MutableList<SafAudioFile>
     ) {
-        val stack = ArrayDeque<String>()
+        val stack = ArrayDeque<Pair<String, String>>()
         val visited = HashSet<String>()
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
-        stack.addLast(rootId)
+        val rootName = rootId.substringAfterLast(':').trim('/').ifBlank { "Selected Folder" }
+        stack.addLast(rootId to rootName)
 
         while (stack.isNotEmpty()) {
-            val parentId = stack.removeLast()
+            val (parentId, folderPath) = stack.removeLast()
             if (!visited.add(parentId)) continue
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
             val projection = arrayOf(
@@ -657,14 +731,18 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
                         val name = cursor.getString(nameColumn)
                         val mime = cursor.getString(mimeColumn)
                         when {
-                            mime == DocumentsContract.Document.MIME_TYPE_DIR -> stack.addLast(id)
+                            mime == DocumentsContract.Document.MIME_TYPE_DIR -> {
+                                val nextFolder = if (name.isNullOrBlank()) folderPath else "$folderPath/$name"
+                                stack.addLast(id to nextFolder)
+                            }
                             isValidAudioFile(name) -> {
                                 val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
                                 audioFiles += SafAudioFile(
                                     documentUri,
                                     name ?: "Unknown",
                                     if (modifiedColumn >= 0) cursor.getLong(modifiedColumn) else 0L,
-                                    if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) cursor.getLong(sizeColumn) else -1L
+                                    if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) cursor.getLong(sizeColumn) else -1L,
+                                    folderPath = folderPath
                                 )
                             }
                         }

@@ -105,7 +105,10 @@ fun AudioSettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Audio Normalization Toggle
+            val replayGainMode by player.replayGainMode.collectAsState()
+            val isAutoVibeEqEnabled by player.isAutoVibeEqEnabled.collectAsState()
+
+            // Dynamic Compressor & ReplayGain Section
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -113,25 +116,43 @@ fun AudioSettingsScreen(
                 color = SurfaceElevated,
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-                        Text("Audio Normalization", color = PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text("Automatically adjust volume to a consistent level", color = Color.Gray, fontSize = 12.sp)
-                    }
-                    Switch(
-                        checked = isNormalizationEnabled,
-                        onCheckedChange = { player.toggleNormalization() },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = accentColor,
-                            checkedTrackColor = accentColor.copy(alpha = 0.5f)
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                            Text("Dynamic compressor", color = PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("Automatically smooth loud and quiet passages", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Switch(
+                            checked = isNormalizationEnabled,
+                            onCheckedChange = { player.toggleNormalization() },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = accentColor,
+                                checkedTrackColor = accentColor.copy(alpha = 0.5f)
+                            )
                         )
-                    )
+                    }
+                    Column {
+                        Text("ReplayGain", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Apply embedded REPLAYGAIN_TRACK_GAIN / ALBUM_GAIN tags", color = Color.Gray, fontSize = 12.sp)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            com.tushar.voidplayer.utils.ReplayGainMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = replayGainMode == mode,
+                                    onClick = { player.setReplayGainMode(mode) },
+                                    label = { Text(mode.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accentColor,
+                                        selectedLabelColor = Color.Black
+                                    )
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -454,6 +475,25 @@ fun AudioSettingsScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("RESET", color = PrimaryText)
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Auto-vibe EQ", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Automatically match equalizer preset to each song's mood", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Switch(
+                            checked = player.isAutoVibeEqEnabled.collectAsState().value,
+                            onCheckedChange = { player.setAutoVibeEqEnabled(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = accentColor,
+                                checkedTrackColor = accentColor.copy(alpha = 0.5f)
+                            )
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))

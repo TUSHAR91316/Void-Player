@@ -30,6 +30,8 @@ public partial class SongItem : ObservableObject, ITrackUserState, ISmlTrack
     public string InitialKey { get; set; } = string.Empty;
     public double AcousticEnergy { get; set; } = 0.5;
     public string DominantMood { get; set; } = "Eclectic";
+    public double? ReplayGainTrackDb { get; set; }
+    public double? ReplayGainAlbumDb { get; set; }
 
     [ObservableProperty]
     public partial bool IsFavorite { get; set; }

@@ -435,6 +435,8 @@ public static class AiEngineService
     /// <summary>
     /// SML multi-class classification with softmax confidence distribution.
     /// </summary>
+    internal static string ClassifyCategoryId(SongItem song) => ClassifySong(song).Category.Id;
+
     private static (SmlCategoryDefinition Category, double Confidence) ClassifySong(SongItem song)
     {
         string text = $"{song.Title} {song.Artist} {song.Album} {song.Genre}".ToLowerInvariant();

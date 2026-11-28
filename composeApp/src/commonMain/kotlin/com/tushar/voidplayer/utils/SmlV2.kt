@@ -43,6 +43,8 @@ object SmlV2 {
     /** Lightweight Latin diacritic folding for locale-independent library search. */
     fun foldForSearch(value: String): String = buildString(value.length) {
         for (char in value.lowercase()) {
+            // ASCII never folds; skip the diacritic table for the common case.
+            if (char.code < 0x80) { append(char); continue }
             append(when (char) {
                 in "àáâãäåāăą" -> 'a'; in "çćč" -> 'c'; in "ďđ" -> 'd'
                 in "èéêëēėęě" -> 'e'; in "ìíîïīį" -> 'i'; in "ł" -> 'l'

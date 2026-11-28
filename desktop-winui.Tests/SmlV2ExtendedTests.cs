@@ -45,6 +45,7 @@ public sealed class SmlV2ExtendedTests
     [Fact]
     public void ToCamelot_ReturnsNullOnInvalid()
     {
+        Assert.Null(SmlV2.ToCamelot(null!));
         Assert.Null(SmlV2.ToCamelot(""));
         Assert.Null(SmlV2.ToCamelot("   "));
         Assert.Null(SmlV2.ToCamelot("H#"));
@@ -72,10 +73,17 @@ public sealed class SmlV2ExtendedTests
     [Fact]
     public void FlowScore_HandlesZeroBpmTracks()
     {
-        var trackA = new StubTrack { Bpm = 0 };
-        var trackB = new StubTrack { Bpm = 120 };
+        var trackA = new StubTrack { Bpm = 0, DominantMood = "" };
+        var trackB = new StubTrack { Bpm = 120, DominantMood = "" };
         var score = SmlV2.FlowScore(trackA, trackB);
         Assert.True(score > 0);
+
+        // Matching moods and explicit key overrides boost flow score
+        var chillA = new StubTrack { Bpm = 120, DominantMood = "Chill", InitialKey = "" };
+        var chillB = new StubTrack { Bpm = 120, DominantMood = "chill", InitialKey = "" };
+        var withKeys = SmlV2.FlowScore(chillA, chillB, keyA: "8A", keyB: "8A");
+        var diffMood = SmlV2.FlowScore(chillA, new StubTrack { Bpm = 120, DominantMood = "Energetic" });
+        Assert.True(withKeys > diffMood);
     }
 
     [Fact]

@@ -6,7 +6,9 @@ using System.Globalization;
 using System.Text;
 using System.Threading.Tasks;
 using Windows.UI;
+using Microsoft.UI;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -68,16 +70,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public int FavoritesCount => Library.Songs.Count(s => s.IsFavorite);
     public int TotalSongsCount => Library.Songs.Count;
 
-    public ObservableCollection<SongItem> FilteredSongs { get; } = [];
+    // Replaced in one step per filter change (P-10).
+    public BulkObservableCollection<SongItem> FilteredSongs { get; } = [];
 
     // AI Hub Data
     [ObservableProperty]
     public partial AiInsightsData? AiInsights { get; set; }
 
-    public ObservableCollection<AiCategoryItem> AiCategories { get; } = [];
+    public BulkObservableCollection<AiCategoryItem> AiCategories { get; } = [];
 
     [ObservableProperty]
     public partial bool IsSmartFlowActive { get; set; } = true;
+
+    [ObservableProperty]
+    public partial string UiTheme { get; set; } = "graphite";
 
     // Sleep Timer
     [ObservableProperty]
@@ -88,7 +94,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private System.Threading.Timer? _sleepTimer;
     private int _sleepTimerSecondsRemaining;
-    private double _sleepTimerStartVolume;
     private readonly DispatcherQueue? _dispatcherQueue;
     private readonly DispatcherQueueTimer? _searchDebounceTimer;
     private string _appliedSearchQuery = string.Empty;
@@ -123,6 +128,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Player.IsShuffle = settings.IsShuffle;
         Player.RepeatMode = settings.RepeatMode;
         Player.IsNormalizationEnabled = settings.IsNormalizationEnabled;
+        Player.ReplayGainMode = settings.ReplayGainMode;
+        Player.IsAutoVibeEqEnabled = settings.IsAutoVibeEqEnabled;
         Player.IsSmartFlowEnabled = settings.IsSmartFlowEnabled;
         Player.EqualizerPreset = settings.EqualizerPreset;
         Player.SetEqualizerBands(settings.EqualizerBands, settings.EqualizerPreset);
@@ -132,6 +139,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         CurrentSort = settings.PreferredSortOrder;
         OnlineLyricsEnabled = settings.OnlineLyricsEnabled;
         IsSmartFlowActive = settings.IsSmartFlowEnabled;
+        ApplyTheme(settings.UiTheme, persist: false);
 
         Library.Songs.CollectionChanged += (_, _) =>
         {
@@ -177,6 +185,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 or nameof(Player.IsPlaying)
                 or nameof(Player.RepeatMode)
                 or nameof(Player.IsNormalizationEnabled)
+                or nameof(Player.ReplayGainMode)
+                or nameof(Player.IsAutoVibeEqEnabled)
                 or nameof(Player.EqualizerPreset)
                 or nameof(Player.EqualizerBands))
             {
@@ -188,7 +198,71 @@ public partial class MainViewModel : ObservableObject, IDisposable
         UpdateFilteredSongs();
         RefreshAiHub();
         UpdateMemoryStats();
+        _ = InitializeLibraryAsync();
+    }
+
+    private async Task InitializeLibraryAsync()
+    {
+        await Library.LoadSavedLibraryAsync();
+        var sqlStats = Library.EnsureSqliteStore().LoadListeningStats();
+        if (sqlStats.Count > 0) Player.LoadListeningStats(sqlStats);
+        UpdateFilteredSongs();
+        RefreshAiHub();
+        OnPropertyChanged(nameof(FavoritesCount));
+        OnPropertyChanged(nameof(TotalSongsCount));
+        UpdateMemoryStats();
         TryRestorePlayback();
+    }
+
+    public void ApplyTheme(string? themeKey, bool persist = true)
+    {
+        string normalized = string.Equals(themeKey, "classic", StringComparison.OrdinalIgnoreCase)
+            ? "classic"
+            : "graphite";
+        UiTheme = normalized;
+
+        bool isClassic = normalized == "classic";
+        void SetBrushColor(string key, Windows.UI.Color color)
+        {
+            if (Application.Current?.Resources.TryGetValue(key, out object? obj) == true &&
+                obj is Microsoft.UI.Xaml.Media.SolidColorBrush brush)
+            {
+                brush.Color = color;
+            }
+        }
+
+        if (isClassic)
+        {
+            SetBrushColor("VoidGroundBrush", ColorHelper.FromArgb(255, 0x00, 0x00, 0x00));
+            SetBrushColor("VoidBackgroundBrush", ColorHelper.FromArgb(255, 0x00, 0x00, 0x00));
+            SetBrushColor("VoidPaneBrush", ColorHelper.FromArgb(255, 0x08, 0x08, 0x0A));
+            SetBrushColor("VoidSurfaceBrush", ColorHelper.FromArgb(255, 0x08, 0x08, 0x0A));
+            SetBrushColor("VoidCardBrush", ColorHelper.FromArgb(255, 0x10, 0x10, 0x14));
+            SetBrushColor("VoidSelectedBrush", ColorHelper.FromArgb(255, 0x1A, 0x1A, 0x22));
+            SetBrushColor("VoidBorderBrush", ColorHelper.FromArgb(255, 0x26, 0x26, 0x30));
+            SetBrushColor("VoidTextBrush", ColorHelper.FromArgb(255, 0xFF, 0xFF, 0xFF));
+            SetBrushColor("VoidTextSecondaryBrush", ColorHelper.FromArgb(255, 0xB8, 0xBA, 0xC2));
+            SetBrushColor("VoidMutedTextBrush", ColorHelper.FromArgb(255, 0x7E, 0x82, 0x8E));
+            SetBrushColor("VoidAccentBrush", ColorHelper.FromArgb(255, 0x1E, 0xD7, 0x60));
+            SetBrushColor("VoidAccentEmeraldBrush", ColorHelper.FromArgb(255, 0x1E, 0xD7, 0x60));
+        }
+        else
+        {
+            SetBrushColor("VoidGroundBrush", ColorHelper.FromArgb(255, 0x0F, 0x10, 0x12));
+            SetBrushColor("VoidBackgroundBrush", ColorHelper.FromArgb(255, 0x0F, 0x10, 0x12));
+            SetBrushColor("VoidPaneBrush", ColorHelper.FromArgb(255, 0x13, 0x14, 0x17));
+            SetBrushColor("VoidSurfaceBrush", ColorHelper.FromArgb(255, 0x13, 0x14, 0x17));
+            SetBrushColor("VoidCardBrush", ColorHelper.FromArgb(255, 0x17, 0x19, 0x1C));
+            SetBrushColor("VoidSelectedBrush", ColorHelper.FromArgb(255, 0x1F, 0x22, 0x26));
+            SetBrushColor("VoidBorderBrush", ColorHelper.FromArgb(255, 0x2A, 0x2D, 0x32));
+            SetBrushColor("VoidTextBrush", ColorHelper.FromArgb(255, 0xED, 0xEE, 0xF0));
+            SetBrushColor("VoidTextSecondaryBrush", ColorHelper.FromArgb(255, 0xA9, 0xAE, 0xB5));
+            SetBrushColor("VoidMutedTextBrush", ColorHelper.FromArgb(255, 0x86, 0x8C, 0x94));
+            SetBrushColor("VoidAccentBrush", ColorHelper.FromArgb(255, 0x3C, 0xCF, 0x8E));
+            SetBrushColor("VoidAccentEmeraldBrush", ColorHelper.FromArgb(255, 0x3C, 0xCF, 0x8E));
+        }
+
+        if (persist) SaveSettings();
     }
 
     private void OnLibraryScanCompleted(object? sender, EventArgs e)
@@ -283,9 +357,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void UpdateFilteredSongs()
     {
-        FilteredSongs.Clear();
-
-        string query = FoldSearch(_appliedSearchQuery.Trim());
+        string query = SearchText.Fold(_appliedSearchQuery.Trim());
 
         var matches = Library.Songs.AsEnumerable();
 
@@ -296,10 +368,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         if (!string.IsNullOrWhiteSpace(query))
         {
-            matches = matches.Where(s =>
-                FoldSearch(s.Title).Contains(query, StringComparison.Ordinal) ||
-                FoldSearch(s.Artist).Contains(query, StringComparison.Ordinal) ||
-                FoldSearch(s.Album).Contains(query, StringComparison.Ordinal));
+            // Keys are cached per song; only the query is folded per keystroke.
+            matches = matches.Where(s => SearchText.Matches(s, s.Title, s.Artist, s.Album, query));
         }
 
         matches = CurrentSort switch
@@ -312,19 +382,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _ => matches.OrderBy(s => s.Title)
         };
 
-        foreach (var s in matches)
+        var current = Player.CurrentSong;
+        var list = matches.ToList();
+        foreach (var s in list)
         {
-            s.IsCurrentlyPlaying = IsSameTrack(s, Player.CurrentSong);
-            FilteredSongs.Add(s);
+            s.IsCurrentlyPlaying = IsSameTrack(s, current);
         }
+        FilteredSongs.ReplaceAll(list);
     }
 
     private static bool IsSameTrack(SongItem left, SongItem? right)
         => right != null && string.Equals(left.FilePath, right.FilePath, StringComparison.OrdinalIgnoreCase);
-
-    private static string FoldSearch(string value) => new string(value.Normalize(NormalizationForm.FormD)
-        .Where(character => CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)
-        .ToArray()).Normalize(NormalizationForm.FormC);
 
     [RelayCommand]
     public void SetFilterAll()
@@ -352,20 +420,46 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Library.SaveLibrary();
     }
 
+    private System.Threading.CancellationTokenSource? _aiHubRefreshCts;
+
+    /// <summary>
+    /// Recomputes insights and categories on a background thread (P-11). A newer refresh
+    /// cancels an older one, so only the latest library state is applied.
+    /// </summary>
     public void RefreshAiHub()
+    {
+        _aiHubRefreshCts?.Cancel();
+        var cts = new System.Threading.CancellationTokenSource();
+        _aiHubRefreshCts = cts;
+        // Snapshot on the UI thread: the library collection must not be enumerated while it changes.
+        var snapshot = Library.Songs.ToArray();
+        _ = RefreshAiHubAsync(snapshot, cts.Token);
+    }
+
+    private async Task RefreshAiHubAsync(SongItem[] snapshot, System.Threading.CancellationToken token)
     {
         try
         {
-            AiInsights = AiEngineService.GenerateInsights(Library.Songs);
-            var categories = AiEngineService.Categorize(Library.Songs);
-
-            AiCategories.Clear();
-            foreach (var cat in categories)
+            // Categorize writes only plain (non-bound) SongItem fields, AcousticEnergy and
+            // DominantMood, with values that depend only on the song's tags.
+            var (insights, categories) = await Task.Run(() =>
             {
-                AiCategories.Add(cat);
-            }
+                token.ThrowIfCancellationRequested();
+                var i = AiEngineService.GenerateInsights(snapshot);
+                token.ThrowIfCancellationRequested();
+                var c = AiEngineService.Categorize(snapshot);
+                return (i, c);
+            }, token);
+
+            if (token.IsCancellationRequested) return;
+            AiInsights = insights;
+            AiCategories.ReplaceAll(categories);
         }
-        catch { }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            try { App.WriteCrashLog($"AI Hub refresh failed: {ex}"); } catch { }
+        }
     }
 
     [RelayCommand]
@@ -438,7 +532,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         _sleepTimer?.Dispose();
         _sleepTimer = null;
-        Player.SetVolume(_sleepTimerStartVolume > 0 ? _sleepTimerStartVolume : Player.Volume);
+        Player.SetSleepFadeMultiplier(1.0);
 
         if (minutes <= 0)
         {
@@ -449,7 +543,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _sleepTimerStartVolume = Player.Volume;
         _sleepTimerSecondsRemaining = checked(minutes * 60);
         SleepTimerMinutesRemaining = minutes;
         IsSleepTimerActive = true;
@@ -468,7 +561,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             SleepTimerMinutesRemaining = (int)Math.Ceiling(_sleepTimerSecondsRemaining / 60d);
             if (_sleepTimerSecondsRemaining <= 20)
             {
-                Player.SetVolume(_sleepTimerStartVolume * (_sleepTimerSecondsRemaining / 20d));
+                Player.SetSleepFadeMultiplier(_sleepTimerSecondsRemaining / 20d);
             }
 
             if (_sleepTimerSecondsRemaining == 0)
@@ -482,7 +575,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
                     Player.TogglePlayPause();
                 }
-                Player.SetVolume(_sleepTimerStartVolume);
+                Player.SetSleepFadeMultiplier(1.0);
             }
         });
     }
@@ -525,6 +618,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
             IsShuffle = Player.IsShuffle,
             RepeatMode = Player.RepeatMode,
             IsNormalizationEnabled = Player.IsNormalizationEnabled,
+            ReplayGainMode = Player.ReplayGainMode,
+            IsAutoVibeEqEnabled = Player.IsAutoVibeEqEnabled,
+            UiTheme = UiTheme,
             IsSmartFlowEnabled = IsSmartFlowActive,
             EqualizerPreset = Player.EqualizerPreset,
             EqualizerBands = Player.EqualizerBands,
@@ -550,6 +646,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
             IsShuffle = Player.IsShuffle,
             RepeatMode = Player.RepeatMode,
             IsNormalizationEnabled = Player.IsNormalizationEnabled,
+            ReplayGainMode = Player.ReplayGainMode,
+            IsAutoVibeEqEnabled = Player.IsAutoVibeEqEnabled,
+            UiTheme = UiTheme,
             IsSmartFlowEnabled = IsSmartFlowActive,
             EqualizerPreset = Player.EqualizerPreset,
             EqualizerBands = Player.EqualizerBands,

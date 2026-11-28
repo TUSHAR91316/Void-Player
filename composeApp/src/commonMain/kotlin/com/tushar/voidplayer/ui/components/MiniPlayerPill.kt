@@ -42,10 +42,11 @@ fun MiniPlayerPill(
     modifier: Modifier = Modifier
 ) {
     val isPlaying by player.isPlaying.collectAsState()
-    val currentPos by player.currentPosition.collectAsState()
-    val bitmap = com.tushar.voidplayer.utils.rememberSongImage(song, repository)
+    // Read only inside the progress lambda, so position ticks redraw the line without recomposing the pill (P-04).
+    val positionState = player.currentPosition.collectAsState()
+    val bitmap = com.tushar.voidplayer.utils.rememberSongImage(song, repository, thumbnail = true)
 
-    val progress = if (song.duration > 0) (currentPos.toFloat() / song.duration.toFloat()).coerceIn(0f, 1f) else 0f
+    val durationMs = song.duration
 
     Surface(
         modifier = modifier
@@ -139,7 +140,9 @@ fun MiniPlayerPill(
 
             // Bottom thin progress line
             LinearProgressIndicator(
-                progress = { progress },
+                progress = {
+                    if (durationMs > 0) (positionState.value.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp),

@@ -2,8 +2,14 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="lyrics_cache/" />
+        <exclude domain="database" path="VoidPlayer_v2.db" />
+        <exclude domain="sharedpref" path="VoidPlayerTagMetadata.xml" />
+        <exclude domain="sharedpref" path="VoidPlayerAudioSettings.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="lyrics_cache/" />
+        <exclude domain="database" path="VoidPlayer_v2.db" />
+        <exclude domain="sharedpref" path="VoidPlayerTagMetadata.xml" />
+        <exclude domain="sharedpref" path="VoidPlayerAudioSettings.xml" />
     </device-transfer>
 </data-extraction-rules>

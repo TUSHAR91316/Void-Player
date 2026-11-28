@@ -19,7 +19,9 @@ data class AudioTagFields(
     val track: String = "",
     val bpm: String = "",
     val key: String = "",
-    val lyrics: String = ""
+    val lyrics: String = "",
+    val replayGainTrackDb: Float? = null,
+    val replayGainAlbumDb: Float? = null
 )
 
 /**
@@ -115,8 +117,28 @@ class AndroidTagEditor(private val context: Context) {
             track = tag.getFirst(FieldKey.TRACK),
             bpm = tag.getFirst(FieldKey.BPM),
             key = tag.getFirst(FieldKey.KEY),
-            lyrics = tag.getFirst(FieldKey.LYRICS)
+            lyrics = tag.getFirst(FieldKey.LYRICS),
+            replayGainTrackDb = extractReplayGainDb(tag, "REPLAYGAIN_TRACK_GAIN"),
+            replayGainAlbumDb = extractReplayGainDb(tag, "REPLAYGAIN_ALBUM_GAIN")
         )
+    }
+
+    private fun extractReplayGainDb(tag: org.jaudiotagger.tag.Tag, tagName: String): Float? {
+        val direct = com.tushar.voidplayer.utils.AudioDspHelpers.parseReplayGainDb(
+            runCatching { tag.getFirst(tagName) }.getOrNull()
+        )
+        if (direct != null) return direct
+
+        val iterator = runCatching { tag.fields }.getOrNull() ?: return null
+        while (iterator.hasNext()) {
+            val field = iterator.next() ?: continue
+            val raw = field.toString()
+            if (raw.contains(tagName, ignoreCase = true)) {
+                val parsed = com.tushar.voidplayer.utils.AudioDspHelpers.parseReplayGainDb(raw)
+                if (parsed != null) return parsed
+            }
+        }
+        return null
     }
 
     private fun sourceInfo(uri: Uri, knownName: String?): SourceInfo {

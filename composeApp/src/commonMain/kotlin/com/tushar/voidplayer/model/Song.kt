@@ -29,7 +29,10 @@ data class Song(
     val bpm: Int = 0,
     val musicalKey: String = "",
     val acousticEnergy: Float = 0.5f,
-    val dominantMood: String = ""
+    val dominantMood: String = "",
+    val replayGainTrackDb: Float? = null,
+    val replayGainAlbumDb: Float? = null,
+    val folderPath: String = ""
 ) {
     /** True when both values refer to the same underlying file, regardless of metadata. */
     fun isSameTrack(other: Song?): Boolean = other != null && id == other.id && uri == other.uri

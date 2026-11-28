@@ -24,12 +24,23 @@ public partial class LibraryService : ObservableObject
         "VoidPlayer");
 
     private static readonly string LibraryFilePath = Path.Combine(ConfigDir, "library.json");
+    private static readonly string SettingsFilePath = Path.Combine(ConfigDir, "settings.json");
+    private static readonly string SqliteDbPath = Path.Combine(ConfigDir, "voidplayer_v2.db");
     private readonly SemaphoreSlim _scanGate = new(1, 1);
     private CancellationTokenSource? _saveDebounce;
+    private SqliteLibraryStore? _sqliteStore;
 
-    public ObservableCollection<SongItem> Songs { get; } = [];
-    public ObservableCollection<AlbumItem> Albums { get; } = [];
-    public ObservableCollection<ArtistItem> Artists { get; } = [];
+    internal SqliteLibraryStore EnsureSqliteStore()
+    {
+        if (_sqliteStore != null) return _sqliteStore;
+        Directory.CreateDirectory(ConfigDir);
+        _sqliteStore = new SqliteLibraryStore(SqliteDbPath);
+        return _sqliteStore;
+    }
+
+    public BulkObservableCollection<SongItem> Songs { get; } = [];
+    public BulkObservableCollection<AlbumItem> Albums { get; } = [];
+    public BulkObservableCollection<ArtistItem> Artists { get; } = [];
     public ObservableCollection<string> MonitoredFolders { get; } = [];
 
     [ObservableProperty]
@@ -42,7 +53,7 @@ public partial class LibraryService : ObservableObject
 
     public LibraryService()
     {
-        LoadSavedLibrary();
+        // Library JSON load runs asynchronously in LoadSavedLibraryAsync() so the window paints first (P-13).
     }
 
     public async Task AddFolderAndScanAsync(string folderPath)
@@ -172,12 +183,8 @@ public partial class LibraryService : ObservableObject
             // Keep favorites, ids and date added for files that were already in the library
             LibraryMerge.CarryOverUserState(Songs, scannedSongs);
 
-            // Update collections on UI thread
-            Songs.Clear();
-            foreach (var song in scannedSongs.OrderBy(s => s.Title))
-            {
-                Songs.Add(song);
-            }
+            // Update collections on UI thread in a single batch notification (BUG-W3)
+            Songs.ReplaceAll(scannedSongs.OrderBy(s => s.Title).ToList());
 
             RebuildAlbumsAndArtists();
             SaveLibrary();
@@ -243,6 +250,12 @@ public partial class LibraryService : ObservableObject
                 ? tag.FirstGenre.Trim()
                 : (tag.Genres?.Length > 0 ? string.Join(", ", tag.Genres) : string.Empty);
             uint bpm = tag.BeatsPerMinute;
+            double? rgTrack = !double.IsNaN(tag.ReplayGainTrackGain) && tag.ReplayGainTrackGain is >= -30.0 and <= 30.0
+                ? tag.ReplayGainTrackGain
+                : null;
+            double? rgAlbum = !double.IsNaN(tag.ReplayGainAlbumGain) && tag.ReplayGainAlbumGain is >= -30.0 and <= 30.0
+                ? tag.ReplayGainAlbumGain
+                : null;
 
             return new SongItem
             {
@@ -257,6 +270,8 @@ public partial class LibraryService : ObservableObject
                 Genre = genre,
                 Bpm = bpm,
                 InitialKey = tag.InitialKey ?? string.Empty,
+                ReplayGainTrackDb = rgTrack,
+                ReplayGainAlbumDb = rgAlbum,
                 CodecInfo = codecInfo,
                 LastWriteTimeUtcTicks = fileInfo.LastWriteTimeUtc.Ticks,
                 FileSizeBytes = fileInfo.Length
@@ -295,7 +310,6 @@ public partial class LibraryService : ObservableObject
 
     private void RebuildAlbumsAndArtists()
     {
-        Albums.Clear();
         var albumGroups = Songs
             .GroupBy(s => $"{s.Album}|{s.Artist}")
             .Select(g => new AlbumItem
@@ -306,14 +320,11 @@ public partial class LibraryService : ObservableObject
                 Year = g.First().Year,
                 Songs = [.. g.OrderBy(s => s.TrackNumber)]
             })
-            .OrderBy(a => a.Name);
+            .OrderBy(a => a.Name)
+            .ToList();
 
-        foreach (var alb in albumGroups)
-        {
-            Albums.Add(alb);
-        }
+        Albums.ReplaceAll(albumGroups);
 
-        Artists.Clear();
         var artistGroups = Songs
             .GroupBy(s => s.Artist)
             .Select(g => new ArtistItem
@@ -322,12 +333,10 @@ public partial class LibraryService : ObservableObject
                 Songs = [.. g],
                 Albums = [.. g.Select(s => s.Album).Distinct()]
             })
-            .OrderBy(a => a.Name);
+            .OrderBy(a => a.Name)
+            .ToList();
 
-        foreach (var art in artistGroups)
-        {
-            Artists.Add(art);
-        }
+        Artists.ReplaceAll(artistGroups);
     }
 
     public void SaveLibrary()
@@ -350,47 +359,42 @@ public partial class LibraryService : ObservableObject
         catch { }
     }
 
-    private static async Task SaveLibraryDebouncedAsync(LibrarySaveData snapshot, CancellationToken cancellationToken)
+    private async Task SaveLibraryDebouncedAsync(LibrarySaveData snapshot, CancellationToken cancellationToken)
     {
-        string tempPath = LibraryFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             await Task.Delay(250, cancellationToken);
-            string json = await Task.Run(() => JsonSerializer.Serialize(snapshot, VoidJsonContext.Default.LibrarySaveData), cancellationToken);
-            await File.WriteAllTextAsync(tempPath, json, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(tempPath, LibraryFilePath, overwrite: true);
+            var store = EnsureSqliteStore();
+            var records = snapshot.Songs.Select(ToStoredRecord).ToList();
+            await Task.Run(() => store.SaveLibrarySnapshot(snapshot.MonitoredFolders, records), cancellationToken);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Failed to save library: {ex.Message}");
         }
-        finally
-        {
-            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-        }
     }
 
-    private void LoadSavedLibrary()
+    public async Task LoadSavedLibraryAsync()
     {
         try
         {
-            if (File.Exists(LibraryFilePath))
+            var store = EnsureSqliteStore();
+            if (!store.IsMigrated())
             {
-                string json = File.ReadAllText(LibraryFilePath);
-                var data = JsonSerializer.Deserialize(json, VoidJsonContext.Default.LibrarySaveData);
+                string? libJson = File.Exists(LibraryFilePath) ? await File.ReadAllTextAsync(LibraryFilePath) : null;
+                string? settingsJson = File.Exists(SettingsFilePath) ? await File.ReadAllTextAsync(SettingsFilePath) : null;
+                await Task.Run(() => store.MigrateFromLegacyJsonIfNeeded(libJson, settingsJson));
+            }
 
-                if (data != null)
-                {
-                    MonitoredFolders.Clear();
-                    foreach (var f in data.MonitoredFolders) MonitoredFolders.Add(f);
+            var snapshot = await Task.Run(store.LoadLibrary);
+            if (snapshot.Songs.Count > 0 || snapshot.MonitoredFolders.Count > 0)
+            {
+                MonitoredFolders.Clear();
+                foreach (var f in snapshot.MonitoredFolders) MonitoredFolders.Add(f);
 
-                    Songs.Clear();
-                    foreach (var s in data.Songs) Songs.Add(s);
-
-                    RebuildAlbumsAndArtists();
-                }
+                Songs.ReplaceAll(snapshot.Songs.Select(FromStoredRecord).ToList());
+                RebuildAlbumsAndArtists();
             }
             else
             {
@@ -403,6 +407,68 @@ public partial class LibraryService : ObservableObject
             }
         }
         catch { }
+    }
+
+    private static StoredSongRecord ToStoredRecord(SongItem song) => new()
+    {
+        Id = song.Id,
+        Title = song.Title,
+        Artist = song.Artist,
+        Album = song.Album,
+        DurationTicks = song.Duration.Ticks,
+        FilePath = song.FilePath,
+        ArtCachePath = song.ArtCachePath,
+        Year = song.Year,
+        TrackNumber = song.TrackNumber,
+        DateAddedTicks = song.DateAdded.Ticks,
+        LastWriteTimeUtcTicks = song.LastWriteTimeUtcTicks,
+        FileSizeBytes = song.FileSizeBytes,
+        Genre = song.Genre,
+        Bpm = song.Bpm,
+        InitialKey = song.InitialKey,
+        AcousticEnergy = song.AcousticEnergy,
+        DominantMood = song.DominantMood,
+        ReplayGainTrackDb = song.ReplayGainTrackDb,
+        ReplayGainAlbumDb = song.ReplayGainAlbumDb,
+        IsFavorite = song.IsFavorite,
+        CodecJson = JsonSerializer.Serialize(song.CodecInfo, VoidJsonContext.Default.AudioCodecInfo)
+    };
+
+    private static SongItem FromStoredRecord(StoredSongRecord record)
+    {
+        AudioCodecInfo? codec = null;
+        if (!string.IsNullOrWhiteSpace(record.CodecJson))
+        {
+            try
+            {
+                codec = JsonSerializer.Deserialize(record.CodecJson, VoidJsonContext.Default.AudioCodecInfo);
+            }
+            catch { }
+        }
+        return new SongItem
+        {
+            Id = record.Id,
+            Title = record.Title,
+            Artist = record.Artist,
+            Album = record.Album,
+            Duration = TimeSpan.FromTicks(record.DurationTicks),
+            FilePath = record.FilePath,
+            ArtCachePath = record.ArtCachePath,
+            Year = record.Year,
+            TrackNumber = record.TrackNumber,
+            DateAdded = new DateTime(record.DateAddedTicks, DateTimeKind.Utc),
+            LastWriteTimeUtcTicks = record.LastWriteTimeUtcTicks,
+            FileSizeBytes = record.FileSizeBytes,
+            Genre = record.Genre,
+            Bpm = record.Bpm,
+            InitialKey = record.InitialKey,
+            AcousticEnergy = record.AcousticEnergy,
+            DominantMood = record.DominantMood,
+            ReplayGainTrackDb = record.ReplayGainTrackDb,
+            ReplayGainAlbumDb = record.ReplayGainAlbumDb,
+            IsFavorite = record.IsFavorite,
+            CodecInfo = codec ?? new AudioCodecInfo { FilePath = record.FilePath }
+        };
     }
 
     public class LibrarySaveData

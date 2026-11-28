@@ -23,7 +23,7 @@ kotlin {
                 implementation(compose.materialIconsExtended) // For professional media icons
                 implementation(compose.ui)
                 implementation(compose.components.resources)
-                implementation(compose.components.uiToolingPreview)
+                implementation(libs.compose.ui.tooling.preview)
                 
             }
         }
@@ -69,8 +69,8 @@ android {
         applicationId = appId
         minSdk = 26
         targetSdk = 36 // Android 16
-        versionCode = 7
-        versionName = "2.4.0"
+        versionCode = 8
+        versionName = "2.5.0-pre"
 
         buildConfigField("String", "DISTRIBUTION", "\"$distribution\"")
     }
@@ -163,7 +163,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
     dependencies {
-        debugImplementation(compose.uiTooling)
+        debugImplementation(libs.compose.ui.tooling)
     }
 }
 

@@ -69,45 +69,40 @@ Open a new issue using the **Feature Request** template. Describe the problem yo
 |---|---|
 | JDK | 21 (OpenJDK 21 / Temurin 21) |
 | Android Studio | Ladybug or newer |
-| Android SDK | API 35 (Android 15) |
+| Android SDK | API 36 (Android 16) |
+| .NET SDK (Windows) | .NET 10 + Windows 11 SDK (`10.0.26100.0`) |
 | Git | Any current release |
 
 ### Build Commands
 
 ```bash
-# Android — debug build on device or emulator
-./gradlew :composeApp:installDebug
+# Android — unit tests, release lint, and signed release APK
+./gradlew :composeApp:testDebugUnitTest :composeApp:lintRelease :composeApp:assembleRelease
 
-# Android — signed release APK
-./gradlew :composeApp:assembleRelease
+# Windows — unit tests
+dotnet test desktop-winui.Tests/VoidPlayer.WinUI.Tests.csproj -c Release
 
-# Desktop — run locally
-./gradlew :composeApp:run
-
-# Desktop — produce MSI installer and portable executable
-./gradlew :composeApp:packageMsi :composeApp:createDistributable
-
-# Run all unit tests
-./gradlew check
+# Windows — Release build
+dotnet build desktop-winui/VoidPlayer.WinUI.csproj -c Release -p:Platform=x64
 ```
 
 ---
 
 ## Architecture and Guidelines
 
-Void Player uses Kotlin Multiplatform (KMP) and Compose Multiplatform with a strict platform-isolation model:
+Void Player keeps platform-agnostic domain logic in `composeApp/src/commonMain` (for Android/Kotlin) and platform-isolated desktop logic in `desktop-winui/`:
 
 ```
 composeApp/
-├── commonMain/    Shared Compose UI, player interface, data models, and utilities.
-│                  All UI components and business logic live here.
-├── androidMain/   Android implementations only: ExoPlayer, MediaSession, SAF, Palette.
-└── desktopMain/   Desktop JVM implementations only: Java Sound, JFileChooser, file persistence.
+├── commonMain/    Shared Compose UI, player interface, data models, and pure utilities.
+└── androidMain/   Android implementations: ExoPlayer, MediaSession, SQLite, SAF, Palette.
+
+desktop-winui/     Native WinUI 3 desktop client (C# / .NET 10, LibVLCSharp, SQLite).
 ```
 
 **Key rules:**
 
-1. **Platform isolation.** All platform-specific code must reside in `androidMain` or `desktopMain`. Do not add Android or JVM-only imports to `commonMain`.
+1. **Platform isolation.** Keep pure Kotlin domain logic in `commonMain` free of Android-only imports so it runs in JVM unit tests, and keep testable C# domain services free of XAML UI dependencies so they run under `desktop-winui.Tests`.
 2. **No main-thread blocking.** Use `Dispatchers.Default` for bitmap decoding, color extraction, AI categorization, and any file I/O inside a coroutine. Use `withContext(Dispatchers.IO)` for all file and network operations in repository implementations.
 3. **Minimize recomposition.** Use `derivedStateOf` or pass lambdas (`() -> Long`) for state that changes at high frequency, such as the playback position. Avoid computing derived values directly inside the composition tree.
 4. **Exception safety.** Use `catch(Throwable)`, not `catch(Exception)`, for all media, DSP, bitmap, and service code paths. `OutOfMemoryError`, `Error`, and native exceptions are not caught by `catch(Exception)`.
