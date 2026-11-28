@@ -15,11 +15,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tushar.voidplayer.player.AudioPlayer
@@ -70,9 +75,15 @@ fun AudioSettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(SurfaceBackground)
-            .padding(top = 40.dp) // Status bar padding
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 24.dp)
+        ) {
             // Header
             Row(
                 modifier = Modifier
@@ -139,12 +150,15 @@ fun AudioSettingsScreen(
                         Text("ReplayGain", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Text("Apply embedded REPLAYGAIN_TRACK_GAIN / ALBUM_GAIN tags", color = Color.Gray, fontSize = 12.sp)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             com.tushar.voidplayer.utils.ReplayGainMode.entries.forEach { mode ->
                                 FilterChip(
                                     selected = replayGainMode == mode,
                                     onClick = { player.setReplayGainMode(mode) },
-                                    label = { Text(mode.label) },
+                                    label = { Text(mode.label, maxLines = 1, softWrap = false) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = accentColor,
                                         selectedLabelColor = Color.Black
@@ -361,7 +375,7 @@ fun AudioSettingsScreen(
 
             // Updates & App Info
             Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 color = SurfaceElevated,
                 shape = RoundedCornerShape(12.dp)
             ) {
@@ -369,7 +383,7 @@ fun AudioSettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Online lyrics", color = PrimaryText, fontWeight = FontWeight.SemiBold)
-                            Text("Allow optional LRCLIB searches", color = Color.Gray, fontSize = 12.sp)
+                            Text("Allow optional LRCLIB searches", color = SecondaryText, fontSize = 12.sp)
                         }
                         Switch(
                             checked = onlineLyricsEnabled,
@@ -382,13 +396,15 @@ fun AudioSettingsScreen(
                     if (onlineLyricsEnabled) {
                         Text(
                             "When you request lyrics, the track title and artist are sent to LRCLIB. No listening history is sent.",
-                            color = Color.Gray,
+                            color = SecondaryText,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(top = 8.dp)
                         )
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             Surface(
                 modifier = Modifier
@@ -453,27 +469,26 @@ fun AudioSettingsScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(horizontal = 16.dp),
                 color = SurfaceElevated,
-                shape = RoundedCornerShape(24.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(16.dp)
+                    modifier = Modifier.fillMaxWidth().padding(16.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("EQUALIZER", color = accentColor, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("EQUALIZER", color = accentColor, fontWeight = FontWeight.Bold, fontSize = 16.sp, letterSpacing = 0.8.sp)
                         TextButton(onClick = {
                             player.resetEqualizer()
                             player.setBassBoostStrength(0)
                         }) {
                             Icon(imageVector = Icons.Default.Refresh, contentDescription = "Reset", tint = PrimaryText, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("RESET", color = PrimaryText)
+                            Text("RESET", color = PrimaryText, maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -484,10 +499,10 @@ fun AudioSettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Auto-vibe EQ", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Automatically match equalizer preset to each song's mood", color = Color.Gray, fontSize = 12.sp)
+                            Text("Automatically match equalizer preset to each song's mood", color = SecondaryText, fontSize = 12.sp)
                         }
                         Switch(
-                            checked = player.isAutoVibeEqEnabled.collectAsState().value,
+                            checked = isAutoVibeEqEnabled,
                             onCheckedChange = { player.setAutoVibeEqEnabled(it) },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = accentColor,
@@ -507,7 +522,7 @@ fun AudioSettingsScreen(
                             FilterChip(
                                 selected = currentPreset.equals(preset, ignoreCase = true),
                                 onClick = { player.applyEqPreset(preset) },
-                                label = { Text(preset) },
+                                label = { Text(preset, maxLines = 1, softWrap = false) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = accentColor,
                                     selectedLabelColor = Color.Black
@@ -516,31 +531,48 @@ fun AudioSettingsScreen(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { editingEqPresetId = null; eqPresetName = ""; showSaveEqPreset = true }, enabled = bands.isNotEmpty()) { Text("Save as preset") }
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        TextButton(
+                            onClick = { editingEqPresetId = null; eqPresetName = ""; showSaveEqPreset = true },
+                            enabled = bands.isNotEmpty()
+                        ) { Text("Save as preset", maxLines = 1, softWrap = false) }
                         TextButton(onClick = {
                             eqJson = player.exportCustomEqPresets()
                             eqImportMode = false
                             showEqImportExport = true
-                        }) { Text("Export presets") }
+                        }) { Text("Export presets", maxLines = 1, softWrap = false) }
                         TextButton(onClick = {
                             eqJson = ""
                             eqImportMode = true
                             showEqImportExport = true
-                        }) { Text("Import presets") }
+                        }) { Text("Import presets", maxLines = 1, softWrap = false) }
                     }
                     if (customPresets.isNotEmpty()) {
-                        Text("CUSTOM PRESETS", color = PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("CUSTOM PRESETS", color = SecondaryText, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.6.sp)
                         customPresets.forEach { preset ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 FilterChip(
                                     selected = currentPreset.equals(preset.name, ignoreCase = true),
                                     onClick = { player.applyEqPreset(preset.name) },
-                                    label = { Text(preset.name) }
+                                    label = { Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-                                Spacer(Modifier.width(4.dp))
-                                TextButton(onClick = { editingEqPresetId = preset.id; eqPresetName = preset.name; showSaveEqPreset = true }) { Text("Rename") }
-                                TextButton(onClick = { player.deleteCustomEqPreset(preset.id) }) { Text("Delete") }
+                                TextButton(onClick = { editingEqPresetId = preset.id; eqPresetName = preset.name; showSaveEqPreset = true }) {
+                                    Text("Rename", maxLines = 1, softWrap = false)
+                                }
+                                TextButton(onClick = { player.deleteCustomEqPreset(preset.id) }) {
+                                    Text("Delete", maxLines = 1, softWrap = false)
+                                }
                             }
                         }
                     }
@@ -548,49 +580,80 @@ fun AudioSettingsScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     if (bands.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("Start music to use equalizer", color = Color.Gray)
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                            Text("Start music to use equalizer", color = SecondaryText)
                         }
                     } else {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.Bottom
                         ) {
                             bands.forEachIndexed { index, band ->
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.width(60.dp)
+                                    modifier = Modifier.width(64.dp)
                                 ) {
                                     Text(
                                         text = "${"%.1f".format(band.level / 100f)}dB",
-                                        color = Color.Gray,
-                                        fontSize = 10.sp
+                                        color = SecondaryText,
+                                        fontSize = 11.sp,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                     Spacer(modifier = Modifier.height(8.dp))
                                     val minVal = if (band.minLevel < band.maxLevel) band.minLevel.toFloat() else -1500f
                                     val maxVal = if (band.minLevel < band.maxLevel) band.maxLevel.toFloat() else 1500f
-                                    Slider(
-                                        value = band.level.toFloat().coerceIn(minVal, maxVal),
-                                        onValueChange = { player.setEqualizerBandLevel(index, it.toInt()) },
-                                        valueRange = minVal..maxVal,
-                                        modifier = Modifier.height(250.dp).graphicsLayer {
-                                            rotationZ = -90f
-                                        },
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = accentColor,
-                                            activeTrackColor = accentColor,
-                                            inactiveTrackColor = Color.DarkGray
+                                    Box(
+                                        modifier = Modifier.width(48.dp).height(180.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Slider(
+                                            value = band.level.toFloat().coerceIn(minVal, maxVal),
+                                            onValueChange = { player.setEqualizerBandLevel(index, it.toInt()) },
+                                            valueRange = minVal..maxVal,
+                                            modifier = Modifier
+                                                .graphicsLayer {
+                                                    rotationZ = -90f
+                                                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                                }
+                                                .layout { measurable, constraints ->
+                                                    val placeable = measurable.measure(
+                                                        Constraints(
+                                                            minWidth = constraints.minHeight,
+                                                            maxWidth = constraints.maxHeight,
+                                                            minHeight = constraints.minWidth,
+                                                            maxHeight = constraints.maxWidth
+                                                        )
+                                                    )
+                                                    layout(placeable.height, placeable.width) {
+                                                        placeable.place(
+                                                            x = -(placeable.width - placeable.height) / 2,
+                                                            y = (placeable.width - placeable.height) / 2
+                                                        )
+                                                    }
+                                                }
+                                                .width(180.dp)
+                                                .height(48.dp),
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = accentColor,
+                                                activeTrackColor = accentColor,
+                                                inactiveTrackColor = HairlineColor
+                                            )
                                         )
-                                    )
+                                    }
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Text(
                                         text = if (band.frequency >= 1000) "${band.frequency / 1000}k" else "${band.frequency}",
                                         color = PrimaryText,
                                         fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }

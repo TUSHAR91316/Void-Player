@@ -378,14 +378,19 @@ fun MainContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         FilterChip(
                             selected = selectedTrackFilter == 0,
                             onClick = { selectedTrackFilter = 0 },
-                            label = { Text("All (${songs.size})") },
+                            label = { Text("All (${songs.size})", maxLines = 1, softWrap = false) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = accentColor,
                                 selectedLabelColor = Color.Black
@@ -394,7 +399,7 @@ fun MainContent(
                         FilterChip(
                             selected = selectedTrackFilter == 1,
                             onClick = { selectedTrackFilter = 1 },
-                            label = { Text("Favorites ($favoriteCount)") },
+                            label = { Text("Favorites ($favoriteCount)", maxLines = 1, softWrap = false) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = accentColor,
                                 selectedLabelColor = Color.Black
@@ -403,7 +408,7 @@ fun MainContent(
                         FilterChip(
                             selected = selectedTrackFilter == 2,
                             onClick = { selectedTrackFilter = 2 },
-                            label = { Text("Folders") },
+                            label = { Text("Folders", maxLines = 1, softWrap = false) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = accentColor,
                                 selectedLabelColor = Color.Black
@@ -417,7 +422,9 @@ fun MainContent(
                             Text(
                                 "Sort: ${sortOrder.label}",
                                 color = accentColor,
-                                style = MaterialTheme.typography.labelMedium
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         DropdownMenu(
