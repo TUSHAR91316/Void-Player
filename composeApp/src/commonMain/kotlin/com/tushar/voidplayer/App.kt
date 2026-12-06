@@ -374,72 +374,18 @@ fun MainContent(
 
             // --- Sub-filters for Library tab ---
             if (selectedNavTab == 0) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = selectedTrackFilter == 0,
-                            onClick = { selectedTrackFilter = 0 },
-                            label = { Text("All (${songs.size})", maxLines = 1, softWrap = false) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = accentColor,
-                                selectedLabelColor = Color.Black
-                            )
-                        )
-                        FilterChip(
-                            selected = selectedTrackFilter == 1,
-                            onClick = { selectedTrackFilter = 1 },
-                            label = { Text("Favorites ($favoriteCount)", maxLines = 1, softWrap = false) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = accentColor,
-                                selectedLabelColor = Color.Black
-                            )
-                        )
-                        FilterChip(
-                            selected = selectedTrackFilter == 2,
-                            onClick = { selectedTrackFilter = 2 },
-                            label = { Text("Folders", maxLines = 1, softWrap = false) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = accentColor,
-                                selectedLabelColor = Color.Black
-                            )
-                        )
-                    }
-
-                    var sortExpanded by remember { mutableStateOf(false) }
-                    Box {
-                        TextButton(onClick = { sortExpanded = true }) {
-                            Text(
-                                "Sort: ${sortOrder.label}",
-                                color = accentColor,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = sortExpanded,
-                            onDismissRequest = { sortExpanded = false }
-                        ) {
-                            SortOrder.entries.forEach { order ->
-                                DropdownMenuItem(
-                                    text = { Text(order.label) },
-                                    onClick = { sortOrder = order; sortExpanded = false }
-                                )
-                            }
-                        }
-                    }
-                }
+                LibraryFilterBar(
+                    filters = listOf(
+                        "All (${songs.size})",
+                        "Favorites ($favoriteCount)",
+                        "Folders"
+                    ),
+                    selectedFilter = selectedTrackFilter,
+                    onSelectFilter = { selectedTrackFilter = it },
+                    sortOrder = sortOrder,
+                    onSelectSortOrder = { sortOrder = it },
+                    accentColor = accentColor
+                )
             }
 
             // --- Error banner ---
@@ -654,5 +600,70 @@ fun MainContent(
             text = { Text(message, color = SecondaryText) },
             confirmButton = { TextButton(onClick = { playlistTransferMessage = null }) { Text("OK") } }
         )
+    }
+}
+
+@Composable
+private fun LibraryFilterBar(
+    filters: List<String>,
+    selectedFilter: Int,
+    onSelectFilter: (Int) -> Unit,
+    sortOrder: SortOrder,
+    onSelectSortOrder: (SortOrder) -> Unit,
+    accentColor: Color
+) {
+    var sortExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            filters.forEachIndexed { index, label ->
+                FilterChip(
+                    selected = selectedFilter == index,
+                    onClick = { onSelectFilter(index) },
+                    label = { Text(label, maxLines = 1, softWrap = false) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = accentColor,
+                        selectedLabelColor = Color.Black
+                    )
+                )
+            }
+        }
+
+        Box {
+            TextButton(onClick = { sortExpanded = true }) {
+                Text(
+                    "Sort: ${sortOrder.label}",
+                    color = accentColor,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            DropdownMenu(
+                expanded = sortExpanded,
+                onDismissRequest = { sortExpanded = false }
+            ) {
+                SortOrder.entries.forEach { order ->
+                    DropdownMenuItem(
+                        text = { Text(order.label) },
+                        onClick = {
+                            onSelectSortOrder(order)
+                            sortExpanded = false
+                        }
+                    )
+                }
+            }
+        }
     }
 }
