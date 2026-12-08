@@ -1,15 +1,11 @@
 package com.tushar.voidplayer.utils
 
-import android.util.Log
 import com.tushar.voidplayer.data.LyricsSearchResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 /**
@@ -18,15 +14,15 @@ import java.net.URLEncoder
  */
 object LrclibApi {
 
-    private const val TAG = "LrclibApi"
     private const val BASE_URL = "https://lrclib.net/api"
-    private val USER_AGENT = "VoidPlayer/${com.tushar.voidplayer.BuildConfig.VERSION_NAME} (https://github.com/TUSHAR91316/Void-Player)"
     private const val TIMEOUT_MS = 5000
     private const val MAX_RESPONSE_BYTES = 1024 * 1024
 
-    /**
-     * Attempts to fetch exact matched lyrics for the given track metadata.
-     */
+    @Volatile
+    var appVersion: String = "2.6.0"
+
+    private fun userAgent(): String = "VoidPlayer/$appVersion (https://github.com/TUSHAR91316/Void-Player)"
+
     suspend fun getLyrics(
         trackName: String,
         artistName: String,
@@ -35,7 +31,6 @@ object LrclibApi {
     ): LyricsSearchResult? = withContext(Dispatchers.IO) {
         if (trackName.isBlank() || artistName.isBlank()) return@withContext null
 
-        var connection: HttpURLConnection? = null
         try {
             val cleanTitle = cleanSearchTerm(trackName)
             val cleanArtist = cleanSearchTerm(artistName)
@@ -51,24 +46,15 @@ object LrclibApi {
                 params.append("&duration=").append(durationSeconds)
             }
 
-            val url = URL("$BASE_URL/get?$params")
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Accept", "application/json")
-                connectTimeout = TIMEOUT_MS
-                readTimeout = TIMEOUT_MS
-            }
-
-            val responseCode = connection.responseCode
-            if (responseCode == HttpURLConnection.HTTP_OK) {
-                val responseText = UpdateChecker.readBoundedText(connection.inputStream, MAX_RESPONSE_BYTES)
-                    ?: return@withContext null
-                val json = JSONObject(responseText)
-                return@withContext parseJsonResult(json)
+            val (responseCode, responseText) = JvmHttpClient.get(
+                urlString = "$BASE_URL/get?$params",
+                userAgent = userAgent(),
+                timeoutMs = TIMEOUT_MS,
+                maxBytes = MAX_RESPONSE_BYTES
+            )
+            if (responseCode == HttpURLConnection.HTTP_OK && responseText != null) {
+                return@withContext parseJsonResult(JSONObject(responseText))
             } else if (responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
-                // Only accept a fallback that is clearly the requested artist and track length.
-                // Check that first so no search request is sent when it cannot be verified.
                 val wantedArtist = normalizeArtist(cleanArtist)
                 if (wantedArtist.isBlank() || durationSeconds == null || durationSeconds <= 0) return@withContext null
                 val searchResults = searchLyrics("$cleanTitle $cleanArtist")
@@ -84,48 +70,32 @@ object LrclibApi {
                     ?.first
             }
         } catch (e: Throwable) {
-            Log.w(TAG, "Failed to get lyrics from LRCLIB: ${e.message}")
-        } finally {
-            connection?.disconnect()
+            System.err.println("LrclibApi: Failed to get lyrics: ${e.message}")
         }
         null
     }
 
-    /**
-     * Searches for lyrics matching a user query string.
-     */
     suspend fun searchLyrics(query: String): List<LyricsSearchResult> = withContext(Dispatchers.IO) {
         val cleanQuery = cleanSearchTerm(query)
         if (cleanQuery.isBlank()) return@withContext emptyList()
 
         val results = mutableListOf<LyricsSearchResult>()
-        var connection: HttpURLConnection? = null
         try {
             val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
-            val url = URL("$BASE_URL/search?q=$encodedQuery")
-
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Accept", "application/json")
-                connectTimeout = TIMEOUT_MS
-                readTimeout = TIMEOUT_MS
-            }
-
-            if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                val responseText = UpdateChecker.readBoundedText(connection.inputStream, MAX_RESPONSE_BYTES)
-                if (responseText != null) {
-                    val jsonArray = JSONArray(responseText)
-                    for (i in 0 until jsonArray.length()) {
-                        val item = jsonArray.getJSONObject(i)
-                        parseJsonResult(item)?.let { results.add(it) }
-                    }
+            val (code, responseText) = JvmHttpClient.get(
+                urlString = "$BASE_URL/search?q=$encodedQuery",
+                userAgent = userAgent(),
+                timeoutMs = TIMEOUT_MS,
+                maxBytes = MAX_RESPONSE_BYTES
+            )
+            if (code == HttpURLConnection.HTTP_OK && responseText != null) {
+                val jsonArray = JSONArray(responseText)
+                for (i in 0 until jsonArray.length()) {
+                    parseJsonResult(jsonArray.getJSONObject(i))?.let { results.add(it) }
                 }
             }
         } catch (e: Throwable) {
-            Log.w(TAG, "Failed to search lyrics on LRCLIB: ${e.message}")
-        } finally {
-            connection?.disconnect()
+            System.err.println("LrclibApi: Failed to search lyrics: ${e.message}")
         }
         results
     }
@@ -153,7 +123,6 @@ object LrclibApi {
     }
 
     internal fun cleanSearchTerm(term: String): String {
-        // Strip known audio extensions only: dots are common in titles and artist names.
         return term.replace(Regex("(?i)\\.(mp3|flac|m4a|ogg|opus|wav|aac|wma)$"), "")
             .replace(Regex("""(?i)\(official(\s+video|\s+audio|\s+music\s+video)?\)"""), "")
             .replace(Regex("""(?i)\[official(\s+video|\s+audio)?\]"""), "")

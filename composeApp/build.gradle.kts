@@ -12,6 +12,7 @@ kotlin {
     jvmToolchain(21)
 
     androidTarget()
+    jvm("desktop")
 
 
     sourceSets {
@@ -32,7 +33,14 @@ kotlin {
                 implementation(kotlin("test"))
             }
         }
+        val jvmShared by creating {
+            dependsOn(commonMain)
+            dependencies {
+                implementation(libs.jaudiotagger)
+            }
+        }
         val androidMain by getting {
+            dependsOn(jvmShared)
             dependencies {
                 implementation(libs.androidx.activity.compose)
                 implementation(libs.documentfile)
@@ -40,7 +48,23 @@ kotlin {
                 implementation(libs.media3.session)
                 implementation(libs.media3.ui)
                 implementation(libs.androidx.palette)
-                implementation(libs.jaudiotagger)
+            }
+        }
+        val desktopMain by getting {
+            dependsOn(jvmShared)
+            dependencies {
+                implementation(compose.desktop.currentOs)
+                implementation(libs.vlcj)
+                implementation(libs.sqlite.jdbc)
+                implementation(libs.dbus.java.core)
+                implementation(libs.dbus.java.transport.unixsocket)
+                implementation(libs.json)
+                implementation(libs.kotlinx.coroutines.swing)
+            }
+        }
+        val desktopTest by getting {
+            dependencies {
+                implementation(kotlin("test"))
             }
         }
 
@@ -69,8 +93,8 @@ android {
         applicationId = appId
         minSdk = 26
         targetSdk = 36 // Android 16
-        versionCode = 9
-        versionName = "2.5.1"
+        versionCode = 10
+        versionName = "2.6.0-pre"
 
         buildConfigField("String", "DISTRIBUTION", "\"$distribution\"")
     }
@@ -182,6 +206,27 @@ tasks.register("assembleFullDebug") {
 }
 tasks.register("testFdroidDebugUnitTest") {
     dependsOn("testDebugUnitTest")
+}
+
+compose.desktop {
+    application {
+        mainClass = "com.tushar.voidplayer.desktop.MainKt"
+        nativeDistributions {
+            targetFormats(
+                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb,
+                org.jetbrains.compose.desktop.application.dsl.TargetFormat.AppImage
+            )
+            packageName = "void-player"
+            packageVersion = "2.6.0"
+            description = "Void Player - Hi-Fi Audio Experience"
+            vendor = "Byte-Labs"
+            linux {
+                packageName = "void-player"
+                menuGroup = "AudioVideo"
+                appCategory = "AudioVideo"
+            }
+        }
+    }
 }
 
 

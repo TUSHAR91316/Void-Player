@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Void Player
+Comment=Offline Hi-Fi Audio Experience
+Exec=void-player %U
+Icon=void-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/flac;audio/ogg;audio/x-wav;audio/mp4;audio/x-m4a;audio/opus;audio/x-mpegurl;
+StartupWMClass=com-tushar-voidplayer-desktop-MainKt
