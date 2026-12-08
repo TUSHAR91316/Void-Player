@@ -2,6 +2,20 @@
 
 Notable changes to Void Player are recorded here. This file covers source changes; an entry does not imply that a release has been published.
 
+## [2.6.0] — 2026-12-08
+
+### Added
+
+- Linux Desktop support (`desktopMain` in `composeApp`) reusing the Compose Multiplatform UI, SML engine, folder browser, and M3U8 playlist codec alongside a new `vlcj` (`libvlc`) audio backend (`VlcAudioPlayer`).
+- Linux SQLite Storage v2 (`DesktopSqliteStore` with WAL + FTS5 via `sqlite-jdbc`), XDG Base Directory layout, `.nomedia`/hidden/symlink-safe library scanning (`LinuxSongRepository`), and debounced `WatchService` folder watching (`LinuxFolderWatcher`).
+- Linux system integration: MPRIS2 + single-instance D-Bus (`LinuxMprisService`), portal-backed file/folder pickers (`LinuxFilePickers`), keyboard shortcuts (`Space`, `Ctrl+Left/Right`, `Esc`), crash logging to `$XDG_STATE_HOME/voidplayer/crash.log`, `.desktop` entry, and `.github/workflows/linux.yml` CI.
+- Shared `jvmShared` source set for `LrclibApi`, `GitHubReleaseChecker`, and `JaudioTaggerCodec` across Android and Linux.
+
+### Changed
+
+- Upgraded to Gradle `9.9.0`, AGP `9.1.1`, Kotlin `2.5.0`, Compose Multiplatform `1.13.0`, and `compileSdk = 37`, splitting `:androidApp` (`com.android.application`) from `:composeApp` (`com.android.kotlin.multiplatform.library`) and updating the F-Droid `subdir: androidApp` guide.
+- Note: Like Windows (`LibVLCSharp`), Linux `libvlc` 3 playback does not provide true gapless transitions between tracks.
+
 ## [2.5.1] — 2026-12-08
 
 ### Fixed

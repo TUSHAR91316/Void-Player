@@ -44,8 +44,8 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
     override fun setUiTheme(key: String) { settingsPrefsForTheme.edit().putString("ui_theme", key).apply() }
     private val settingsPrefsForTheme by lazy { context.getSharedPreferences("VoidPlayerAudioSettings", Context.MODE_PRIVATE) }
 
-    override fun isFdroidBuild(): Boolean = com.tushar.voidplayer.BuildConfig.DISTRIBUTION == "fdroid"
-    override fun appVersionName(): String = com.tushar.voidplayer.BuildConfig.VERSION_NAME
+    override fun isFdroidBuild(): Boolean = com.tushar.voidplayer.AndroidBuildInfo.distribution == "fdroid"
+    override fun appVersionName(): String = com.tushar.voidplayer.AndroidBuildInfo.versionName
 
     private val prefs = context.getSharedPreferences("VoidPlayer_Favorites", Context.MODE_PRIVATE)
     private val playlistPrefs = context.getSharedPreferences("VoidPlayer_Playlists", Context.MODE_PRIVATE)

@@ -44,6 +44,10 @@
             android:authorities="${applicationId}.artwork"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <meta-data
+            android:name="void.distribution"
+            android:value="${VOID_DISTRIBUTION}" />
             
     </application>
 </manifest>

@@ -15,8 +15,8 @@
 [![F-Droid](https://img.shields.io/badge/F--Droid-Available-3DDC84?style=flat-square&logo=fdroid&logoColor=white)](https://f-droid.org/en/packages/com.tushar.voidplayer/)
 [![Microsoft Store](https://img.shields.io/badge/Microsoft_Store-Void_Player-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://www.microsoft.com/store/productId/9PCPXRSJ02RS?ocid=libraryshare)
 [![GitHub Release](https://img.shields.io/github/v/release/TUSHAR91316/Void-Player?style=flat-square&logo=github)](https://github.com/TUSHAR91316/Void-Player/releases/latest)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
-[![Compose Multiplatform](https://img.shields.io/badge/Compose_Multiplatform-1.11-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://www.jetbrains.com/lp/compose-multiplatform/)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.5-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
+[![Compose Multiplatform](https://img.shields.io/badge/Compose_Multiplatform-1.13-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://www.jetbrains.com/lp/compose-multiplatform/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](./LICENSE)
 [![Android](https://img.shields.io/badge/Android-8.0+-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/store/productId/9PCPXRSJ02RS?ocid=libraryshare)
@@ -85,14 +85,14 @@ Void Player runs a local Small Machine Learning (SML) scoring engine on your dev
 
 | Layer | Android | Windows Desktop | Linux Desktop (v2.6) |
 |---|---|---|---|
-| Language | Kotlin 2.3 | C# / .NET 10 | Kotlin 2.3 (JVM 21) |
-| UI Framework | Compose Multiplatform 1.11 (M3) | WinUI 3 / Windows App SDK 2.7 | Compose Multiplatform 1.11 (M3) |
+| Language | Kotlin 2.5 | C# / .NET 10 | Kotlin 2.5 (JVM 21) |
+| UI Framework | Compose Multiplatform 1.13 (M3) | WinUI 3 / Windows App SDK 2.7 | Compose Multiplatform 1.13 (M3) |
 | Audio Engine | Media3 / ExoPlayer 1.11 | LibVLCSharp.WinUI 3.10 | vlcj 4.8 (`libvlc`) |
 | DSP & ReplayGain | Android AudioFX + ReplayGain | LibVLC EQ/Compressor + ReplayGain | LibVLC 10-band EQ + ReplayGain |
 | Storage | SQLite + FTS4 (`VoidDatabaseHelper`) | SQLite + FTS5 (`Microsoft.Data.Sqlite`) | SQLite + FTS5 (`sqlite-jdbc`) |
 | Metadata | `MediaMetadataRetriever` / `jaudiotagger` | `TagLibSharp` | `jaudiotagger` |
 | System Controls | Media3 `MediaSession` | Windows SMTC | MPRIS2 over D-Bus (`dbus-java`) |
-| Minimum OS | Android 8.0 (API 26) | Windows 10 (17763+) / 11 | Linux with `libvlc` |
+| Target OS | Android 16+ (SDK 37) | Windows 11 (SDK 10.0.26100.0) | Linux desktop |
 | Packaging | F-Droid APK, Release APK, Play AAB | Microsoft Store MSIX, x64 MSI | `.deb` / `AppImage` (planned) |
 
 ---
@@ -120,7 +120,7 @@ git clone -b v2 https://github.com/TUSHAR91316/Void-Player.git
 cd Void-Player
 
 # Android: unit tests, release lint, and release APK
-./gradlew :composeApp:testDebugUnitTest :composeApp:lintRelease :composeApp:assembleRelease
+./gradlew :composeApp:testAndroidHostTest :androidApp:lintRelease :androidApp:assembleRelease
 
 # Linux Desktop: unit tests (and .deb packaging on Linux)
 ./gradlew :composeApp:desktopTest

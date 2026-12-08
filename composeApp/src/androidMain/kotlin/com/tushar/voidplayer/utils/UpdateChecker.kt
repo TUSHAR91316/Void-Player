@@ -17,9 +17,9 @@ object UpdateChecker {
                 @Suppress("DEPRECATION")
                 pm.getPackageInfo(context.packageName, 0)
             }
-            pInfo.versionName ?: com.tushar.voidplayer.BuildConfig.VERSION_NAME
+            pInfo.versionName ?: com.tushar.voidplayer.AndroidBuildInfo.versionName
         } catch (_: Throwable) {
-            com.tushar.voidplayer.BuildConfig.VERSION_NAME
+            com.tushar.voidplayer.AndroidBuildInfo.versionName
         }
     }
 
@@ -36,7 +36,7 @@ object UpdateChecker {
     }
 
     private fun isInstalledViaFdroid(context: Context): Boolean {
-        if (com.tushar.voidplayer.BuildConfig.DISTRIBUTION == "fdroid") return true
+        if (com.tushar.voidplayer.AndroidBuildInfo.distribution == "fdroid") return true
         return try {
             val pm = context.packageManager
             val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

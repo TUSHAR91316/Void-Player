@@ -19,6 +19,8 @@ class VoidPlayerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        AndroidBuildInfo.init(this)
+        com.tushar.voidplayer.utils.LrclibApi.appVersion = AndroidBuildInfo.versionName
         player = AndroidAudioPlayer(this)
         repository = AndroidSongRepository(this)
         libraryStore = LibraryStore(repository)

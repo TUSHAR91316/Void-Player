@@ -1,0 +1,2 @@
+- Added Linux Desktop support (Compose Multiplatform Desktop + vlcj, SQLite FTS5, XDG paths, WatchService folder watcher, MPRIS2 & single-instance D-Bus, and keyboard shortcuts).
+- Upgraded toolchain to Gradle 9.9.0, AGP 9.1.1, Kotlin 2.5.0, and Compose Multiplatform 1.13.0 with separate :androidApp and :composeApp modules.
