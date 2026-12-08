@@ -117,9 +117,21 @@ ROADMAP.md
 F-Droid-Submission-Guide.md
 V2.4_IMPLEMENTATION_PLAN.md
 V2.5_PLAN.md
+V*_PLAN.md
+version 3.0/
 
 # Runtime SQLite Databases & Test Coverage Reports
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
 coverage*.xml
+
+# JVM Heap Dumps (HeapDumpOnOutOfMemoryError)
+*.hprof
+java_pid*.hprof
+
+# Signing Configuration
+keystore.properties
+signing.properties

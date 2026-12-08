@@ -369,8 +369,7 @@ public sealed partial class NowPlayingPage : Page, INotifyPropertyChanged
                 string location = entry.Location;
                 if (Uri.TryCreate(location, UriKind.Absolute, out var uri) && uri.IsFile) location = uri.LocalPath;
                 else if (!Path.IsPathRooted(location)) location = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file.Path)!, location));
-                return songs.FirstOrDefault(song => string.Equals(Path.GetFullPath(song.FilePath), location, StringComparison.OrdinalIgnoreCase))
-                    ?? songs.FirstOrDefault(song => string.Equals(Path.GetFileName(song.FilePath), Path.GetFileName(location), StringComparison.OrdinalIgnoreCase));
+                return M3uPlaylistCodec.ResolveLocation(location, songs, s => Path.GetFullPath(s.FilePath));
             }).Where(song => song != null).Cast<SongItem>().ToList();
             if (resolved.Count > 0)
             {

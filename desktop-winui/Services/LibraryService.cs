@@ -356,7 +356,32 @@ public partial class LibraryService : ObservableObject
             _saveDebounce = new CancellationTokenSource();
             _ = SaveLibraryDebouncedAsync(data, _saveDebounce.Token);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog($"LibraryService.SaveLibrary failed: {ex.Message}");
+            SaveError?.Invoke("Couldn't save library");
+        }
+    }
+
+    public event Action<string>? SaveError;
+
+    /// <summary>Cancels any pending debounced save and writes the latest library snapshot synchronously.</summary>
+    public void Flush()
+    {
+        try
+        {
+            _saveDebounce?.Cancel();
+            _saveDebounce?.Dispose();
+            _saveDebounce = null;
+            if (!Directory.Exists(ConfigDir)) Directory.CreateDirectory(ConfigDir);
+            var store = EnsureSqliteStore();
+            var records = Songs.Select(ToStoredRecord).ToList();
+            store.SaveLibrarySnapshot([.. MonitoredFolders], records);
+        }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog($"LibraryService.Flush failed: {ex.Message}");
+        }
     }
 
     private async Task SaveLibraryDebouncedAsync(LibrarySaveData snapshot, CancellationToken cancellationToken)
@@ -371,7 +396,8 @@ public partial class LibraryService : ObservableObject
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"Failed to save library: {ex.Message}");
+            App.WriteCrashLog($"LibraryService.SaveLibraryDebouncedAsync failed: {ex.Message}");
+            SaveError?.Invoke("Couldn't save library");
         }
     }
 
@@ -406,7 +432,10 @@ public partial class LibraryService : ObservableObject
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog($"LibraryService.LoadSavedLibraryAsync failed: {ex.Message}");
+        }
     }
 
     private static StoredSongRecord ToStoredRecord(SongItem song) => new()
@@ -443,7 +472,10 @@ public partial class LibraryService : ObservableObject
             {
                 codec = JsonSerializer.Deserialize(record.CodecJson, VoidJsonContext.Default.AudioCodecInfo);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                App.WriteCrashLog($"LibraryService.FromStoredRecord CodecJson parse failed: {ex.Message}");
+            }
         }
         return new SongItem
         {

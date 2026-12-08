@@ -58,20 +58,27 @@ object M3uPlaylistCodec {
     /**
      * Match playlist entries to library songs without reordering the playlist.
      *
-     * Order of preference: exact URI, unique file name, unique `#EXTINF` title (also in the
-     * common "Artist - Title" form), then a unique file base name equal to a song title.
-     * Ambiguous matches are skipped rather than guessed.
+     * Order of preference: exact URI, case-sensitive file name, case-insensitive file name
+     * (disambiguated by up to 2 trailing parent folders when multiple candidates share a name),
+     * unique `#EXTINF` title (also in the common "Artist - Title" form), then a unique file base
+     * name equal to a song title. Ambiguous matches are skipped rather than guessed.
      */
     fun resolve(entries: Iterable<M3uEntry>, songs: List<Song>): List<Song> {
         val byUri = songs.associateBy { it.uri }
         val byTitle = songs.groupBy { normalize(it.title) }
         val byArtistTitle = songs.groupBy { normalize("${it.artist} - ${it.title}") }
+        val byExactFileName = songs.groupBy { fileNameOf(it.uri) }
+            .filterKeys { audioExtension.containsMatchIn(it) }
         val byFileName = songs.groupBy { fileNameOf(it.uri).lowercase() }
             .filterKeys { audioExtension.containsMatchIn(it) }
         return entries.mapNotNull { entry ->
             byUri[entry.location]?.let { return@mapNotNull it }
-            val fileName = fileNameOf(entry.location).lowercase()
-            byFileName[fileName]?.singleOrNull()?.let { return@mapNotNull it }
+            val exactFileName = fileNameOf(entry.location)
+            resolveByFileName(entry.location, byExactFileName[exactFileName], caseSensitive = true)
+                ?.let { return@mapNotNull it }
+            val fileName = exactFileName.lowercase()
+            resolveByFileName(entry.location, byFileName[fileName], caseSensitive = false)
+                ?.let { return@mapNotNull it }
             if (entry.title.isNotBlank()) {
                 val title = normalize(entry.title)
                 (byTitle[title]?.singleOrNull() ?: byArtistTitle[title]?.singleOrNull())
@@ -81,6 +88,39 @@ object M3uPlaylistCodec {
             if (baseName.isBlank()) null
             else byTitle[baseName]?.singleOrNull() ?: byArtistTitle[baseName]?.singleOrNull()
         }
+    }
+
+    private fun resolveByFileName(
+        entryLocation: String,
+        candidates: List<Song>?,
+        caseSensitive: Boolean
+    ): Song? {
+        if (candidates.isNullOrEmpty()) return null
+        if (candidates.size == 1) return candidates[0]
+        val entryParents = parentFoldersOf(entryLocation)
+        if (entryParents.isEmpty()) return null
+        for (depth in minOf(2, entryParents.size) downTo 1) {
+            val targetSuffix = entryParents.takeLast(depth)
+            val matched = candidates.filter { song ->
+                val songParents = parentFoldersOf(song.uri)
+                if (songParents.size < depth) false
+                else {
+                    val candidateSuffix = songParents.takeLast(depth)
+                    candidateSuffix.zip(targetSuffix).all { (a, b) ->
+                        a.equals(b, ignoreCase = !caseSensitive)
+                    }
+                }
+            }
+            if (matched.size == 1) return matched[0]
+        }
+        return null
+    }
+
+    private fun parentFoldersOf(location: String): List<String> {
+        val decoded = percentDecode(location.substringBefore('?').substringBefore('#'))
+        val normalized = decoded.replace('\\', '/')
+        val segments = normalized.split('/').filter { it.isNotEmpty() && !it.endsWith(':') }
+        return if (segments.size <= 1) emptyList() else segments.dropLast(1)
     }
 
     /** "Road Trip.m3u8" -> "Road Trip". Dots inside the name are kept. */

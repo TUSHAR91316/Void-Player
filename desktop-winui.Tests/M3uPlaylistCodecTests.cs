@@ -62,4 +62,22 @@ public sealed class M3uPlaylistCodecTests
         Assert.Equal(120, parsed[0].DurationSeconds);
         Assert.Null(parsed[1].DurationSeconds);
     }
+
+    [Fact]
+    public void ResolveLocation_DisambiguatesByParentFolder_AndPrefersCaseSensitiveMatch()
+    {
+        var paths = new[]
+        {
+            @"C:\Music\Artist A\Alpha\01 Intro.flac",
+            @"C:\Music\Artist B\Beta\01 Intro.flac",
+            "/mnt/one/Track.flac",
+            "/mnt/two/track.flac"
+        };
+
+        string? byParent = M3uPlaylistCodec.ResolveLocation(@"D:\Backup\Artist B\Beta\01 Intro.flac", paths, p => p);
+        string? byCase = M3uPlaylistCodec.ResolveLocation("/other/Track.flac", paths, p => p);
+
+        Assert.Equal(@"C:\Music\Artist B\Beta\01 Intro.flac", byParent);
+        Assert.Equal("/mnt/one/Track.flac", byCase);
+    }
 }

@@ -2,6 +2,15 @@
 
 Notable changes to Void Player are recorded here. This file covers source changes; an entry does not imply that a release has been published.
 
+## [2.5.1] — 2026-12-08
+
+### Fixed
+
+- Rebuilt Android Equalizer, BassBoost, and DynamicsProcessing audio effects when ExoPlayer switches audio sessions, preventing silent DSP loss on output changes.
+- Logged unreadable Android lyrics cache errors and skipped falling through to LRCLIB so locked cache files are not overwritten.
+- Flushed debounced Windows library snapshots synchronously on app exit (`LibraryService.Flush()`) and logged previously swallowed library and player exceptions to the crash log.
+- Disambiguated duplicate filenames during M3U/M3U8 playlist import using up to two trailing parent folders, preferring case-sensitive filename matches before case-insensitive ones on both Android and Windows.
+
 ## [2.5.0-pre] — 2026-11-28
 
 ### Added

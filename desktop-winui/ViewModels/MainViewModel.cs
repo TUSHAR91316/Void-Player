@@ -666,6 +666,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        Library.Flush();
         SaveSettingsImmediate();
         _sleepTimer?.Dispose();
         _sleepTimer = null;

@@ -57,8 +57,11 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     
     private var mediaSession: MediaSession? = null
     private var androidEqualizer: Equalizer? = null
+    private var equalizerSessionId: Int = 0
     private var dynamicsProcessing: DynamicsProcessing? = null
+    private var normalizationSessionId: Int = 0
     private var bassBoost: android.media.audiofx.BassBoost? = null
+    private var bassBoostSessionId: Int = 0
     private var virtualizer: android.media.audiofx.Virtualizer? = null
 
     private val audioPrefs = context.getSharedPreferences("VoidPlayerAudioSettings", Context.MODE_PRIVATE)
@@ -233,12 +236,18 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     private fun ensureEqualizer() {
         val sessionId = player.audioSessionId
         if (sessionId == 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
-        if (androidEqualizer != null) return
-        
+        if (androidEqualizer != null && equalizerSessionId == sessionId) return
+        if (androidEqualizer != null) {
+            runCatching { androidEqualizer?.release() }
+            androidEqualizer = null
+            equalizerSessionId = 0
+        }
+
         try {
             androidEqualizer = Equalizer(0, sessionId).apply {
                 enabled = true
             }
+            equalizerSessionId = sessionId
             applySavedEqualizerSettings(androidEqualizer!!)
             updateEqualizerBandsState()
         } catch (e: Throwable) {
@@ -358,7 +367,12 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     private fun ensureBassBoost() {
         val sessionId = player.audioSessionId
         if (sessionId == 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
-        if (bassBoost != null) return
+        if (bassBoost != null && bassBoostSessionId == sessionId) return
+        if (bassBoost != null) {
+            runCatching { bassBoost?.release() }
+            bassBoost = null
+            bassBoostSessionId = 0
+        }
 
         try {
             bassBoost = android.media.audiofx.BassBoost(0, sessionId).apply {
@@ -367,6 +381,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
                     setStrength(_bassBoostStrength.value.toShort())
                 }
             }
+            bassBoostSessionId = sessionId
         } catch (e: Throwable) {
             e.printStackTrace()
         }
@@ -531,8 +546,13 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return // DynamicsProcessing requires API 28+
         val sessionId = player.audioSessionId
         if (sessionId == 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
-        if (dynamicsProcessing != null) return
-        
+        if (dynamicsProcessing != null && normalizationSessionId == sessionId) return
+        if (dynamicsProcessing != null) {
+            runCatching { dynamicsProcessing?.release() }
+            dynamicsProcessing = null
+            normalizationSessionId = 0
+        }
+
         try {
             val builder = DynamicsProcessing.Config.Builder(
                 DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
@@ -545,6 +565,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
             dynamicsProcessing = DynamicsProcessing(0, sessionId, builder.build()).apply {
                 enabled = _isNormalizationEnabled.value
             }
+            normalizationSessionId = sessionId
         } catch (e: Throwable) {
             // DynamicsProcessing may not exist on older/custom ROM devices even if API >= 28.
             // Silently ignore to preserve playback.

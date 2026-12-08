@@ -140,7 +140,10 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
         {
             _mediaPlayer.SetRate((float)Math.Clamp(value, 0.25, 2.0));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog($"AudioPlayerService.OnPlaybackRateChanged failed: {ex.Message}");
+        }
     }
 
     public string AudioPipelineStatus { get; }
@@ -426,7 +429,10 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
         {
             _mediaPlayer.SetRate((float)PlaybackRate);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog($"AudioPlayerService.SetPlaybackRate failed: {ex.Message}");
+        }
     }
 
     public void TogglePlayPause()
@@ -554,7 +560,10 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
             _mediaPlayer.Time = (long)Math.Max(0, position.TotalMilliseconds);
             CurrentPosition = position;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog($"AudioPlayerService.Seek failed: {ex.Message}");
+        }
     }
 
     public void SetVolume(double volume)
@@ -747,7 +756,10 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
             _currentMedia?.Dispose();
             _currentMedia = null;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog($"AudioPlayerService.StopCurrentMedia failed: {ex.Message}");
+        }
     }
 
     public void Dispose()

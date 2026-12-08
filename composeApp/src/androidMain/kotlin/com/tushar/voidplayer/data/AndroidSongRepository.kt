@@ -584,7 +584,10 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
             try {
                 val cached = cachedFile.readText()
                 if (cached.isNotBlank()) return@withContext cached
-            } catch (_: Throwable) {}
+            } catch (e: Throwable) {
+                android.util.Log.w("VoidPlayer", "Failed to read cached lyrics for ${song.id}", e)
+                return@withContext null
+            }
         }
 
         // 2. Check local companion file in same directory
@@ -653,7 +656,10 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
             try {
                 val text = cachedFile.readText()
                 if (text.isNotBlank()) return@withContext text
-            } catch (_: Throwable) {}
+            } catch (e: Throwable) {
+                android.util.Log.w("VoidPlayer", "Failed to read cached lyrics for ${song.id}; skipping online overwrite", e)
+                return@withContext null
+            }
         }
 
         // Query LRCLIB API

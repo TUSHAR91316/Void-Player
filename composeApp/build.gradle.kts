@@ -69,8 +69,8 @@ android {
         applicationId = appId
         minSdk = 26
         targetSdk = 36 // Android 16
-        versionCode = 8
-        versionName = "2.5.0-pre"
+        versionCode = 9
+        versionName = "2.5.1"
 
         buildConfigField("String", "DISTRIBUTION", "\"$distribution\"")
     }

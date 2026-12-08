@@ -49,4 +49,77 @@ public static class M3uPlaylistCodec
         }
         return output.ToString();
     }
+
+    /// <summary>
+    /// Resolves an M3U location against candidate library paths.
+    /// Prefers exact full-path match, then case-sensitive filename, then case-insensitive filename;
+    /// disambiguates duplicate filenames using up to 2 trailing parent folders.
+    /// </summary>
+    public static T? ResolveLocation<T>(
+        string entryLocation,
+        IReadOnlyList<T> items,
+        Func<T, string> getPath) where T : class
+    {
+        if (string.IsNullOrWhiteSpace(entryLocation) || items.Count == 0) return null;
+
+        foreach (var item in items)
+        {
+            if (string.Equals(getPath(item), entryLocation, StringComparison.Ordinal)) return item;
+        }
+        foreach (var item in items)
+        {
+            if (string.Equals(getPath(item), entryLocation, StringComparison.OrdinalIgnoreCase)) return item;
+        }
+
+        string entryFileName = Path.GetFileName(entryLocation);
+        if (string.IsNullOrEmpty(entryFileName)) return null;
+
+        var exactMatches = items.Where(i => string.Equals(Path.GetFileName(getPath(i)), entryFileName, StringComparison.Ordinal)).ToList();
+        var resolvedExact = DisambiguateByParentFolders(entryLocation, exactMatches, getPath, StringComparison.Ordinal);
+        if (resolvedExact != null) return resolvedExact;
+
+        var ignoreCaseMatches = items.Where(i => string.Equals(Path.GetFileName(getPath(i)), entryFileName, StringComparison.OrdinalIgnoreCase)).ToList();
+        return DisambiguateByParentFolders(entryLocation, ignoreCaseMatches, getPath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static T? DisambiguateByParentFolders<T>(
+        string entryLocation,
+        IReadOnlyList<T> candidates,
+        Func<T, string> getPath,
+        StringComparison comparison) where T : class
+    {
+        if (candidates.Count == 0) return null;
+        if (candidates.Count == 1) return candidates[0];
+
+        var entryParents = GetParentFolders(entryLocation);
+        if (entryParents.Count == 0) return null;
+
+        for (int depth = Math.Min(2, entryParents.Count); depth >= 1; depth--)
+        {
+            var matched = candidates.Where(c =>
+            {
+                var candParents = GetParentFolders(getPath(c));
+                if (candParents.Count < depth) return false;
+                for (int i = 0; i < depth; i++)
+                {
+                    if (!string.Equals(candParents[candParents.Count - depth + i], entryParents[entryParents.Count - depth + i], comparison))
+                        return false;
+                }
+                return true;
+            }).ToList();
+            if (matched.Count == 1) return matched[0];
+        }
+        return null;
+    }
+
+    private static List<string> GetParentFolders(string path)
+    {
+        var parts = path.Replace('\\', '/')
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => !p.EndsWith(':'))
+            .ToList();
+        if (parts.Count <= 1) return [];
+        parts.RemoveAt(parts.Count - 1);
+        return parts;
+    }
 }

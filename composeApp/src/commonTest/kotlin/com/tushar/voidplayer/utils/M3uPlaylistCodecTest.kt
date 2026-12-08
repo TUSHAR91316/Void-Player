@@ -115,4 +115,22 @@ class M3uPlaylistCodecTest {
         assertEquals(1, resolved.size)
         assertEquals(1L, resolved[0].id)
     }
+
+    @Test
+    fun resolveDisambiguatesDuplicateFileNamesByParentFolderAndPrefersExactCase() {
+        val albumA = Song(10, "Intro", "Artist A", album = "Alpha", duration = 60_000, uri = "/music/Artist A/Alpha/01 Intro.flac")
+        val albumB = Song(11, "Intro", "Artist B", album = "Beta", duration = 60_000, uri = "/music/Artist B/Beta/01 Intro.flac")
+        val upperTrack = Song(12, "Track", "A", duration = 60_000, uri = "/music/One/Track.flac")
+        val lowerTrack = Song(13, "track", "B", duration = 60_000, uri = "/music/Two/track.flac")
+        val songs = listOf(albumA, albumB, upperTrack, lowerTrack)
+
+        val resolved = M3uPlaylistCodec.resolve(
+            listOf(
+                M3uEntry("/other/root/Artist B/Beta/01 Intro.flac"),
+                M3uEntry("/elsewhere/Track.flac")
+            ),
+            songs
+        )
+        assertEquals(listOf(11L, 12L), resolved.map { it.id })
+    }
 }
