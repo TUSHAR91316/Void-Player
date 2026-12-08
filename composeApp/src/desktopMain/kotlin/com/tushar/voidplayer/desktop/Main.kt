@@ -43,9 +43,11 @@ fun main(args: Array<String>) {
         if (f.exists() && f.isFile) f.absolutePath else null
     }
 
+    var raiseWindowAction: (() -> Unit)? = null
+
     val mpris = LinuxMprisService(
         player = player,
-        onRaiseWindow = {},
+        onRaiseWindow = { raiseWindowAction?.invoke() },
         onQuit = {
             player.cleanUp()
             System.exit(0)
@@ -70,9 +72,17 @@ fun main(args: Array<String>) {
         val libraryPermissionGranted = remember { mutableStateOf(true) }
         val importedM3u = remember { mutableStateOf<M3uImportData?>(null) }
         val ioScope = remember { CoroutineScope(Dispatchers.IO) }
+        val watcher = remember { LinuxFolderWatcher() }
 
         DisposableEffect(Unit) {
+            watcher.start(listOf(XdgPaths.musicDir.absolutePath)) {
+                ioScope.launch {
+                    repository.rescanAll()
+                    libraryStore.ensureLoaded(pickedFolderUri.value, true, force = true)
+                }
+            }
             onDispose {
+                watcher.close()
                 mpris.stop()
                 player.cleanUp()
             }
@@ -107,6 +117,12 @@ fun main(args: Array<String>) {
             }
         ) {
             window.minimumSize = Dimension(420, 720)
+            raiseWindowAction = {
+                java.awt.EventQueue.invokeLater {
+                    window.toFront()
+                    window.requestFocus()
+                }
+            }
 
             PlatformApp(
                 repository = repository,

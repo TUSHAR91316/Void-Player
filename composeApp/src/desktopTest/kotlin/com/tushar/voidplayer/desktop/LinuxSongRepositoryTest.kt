@@ -86,4 +86,18 @@ class LinuxSongRepositoryTest {
         val id2 = LinuxSongRepository.stablePathId("/music/b.flac")
         assertNotEquals(id1, id2)
     }
+
+    @Test
+    fun folderWatcherDetectsFileCreationWithDebounce() {
+        val dir = createTempDirectory("voidplayer-watch-test").toFile()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val watcher = LinuxFolderWatcher(maxWatches = 16, debounceMs = 100L)
+        try {
+            assertTrue(watcher.start(listOf(dir.absolutePath)) { latch.countDown() })
+            File(dir, "new_track.flac").writeBytes(byteArrayOf(1, 2, 3))
+            assertTrue(latch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            watcher.close()
+        }
+    }
 }
