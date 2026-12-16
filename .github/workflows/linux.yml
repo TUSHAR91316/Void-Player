@@ -47,7 +47,9 @@ jobs:
         run: ./gradlew :composeApp:desktopTest --no-daemon
       - name: Package .deb and AppImage on tags
         if: startsWith(github.ref, 'refs/tags/V') || github.event_name == 'workflow_dispatch'
-        run: ./gradlew :composeApp:packageDeb :composeApp:packageAppImage --no-daemon
+        run: |
+          ./gradlew :composeApp:packageDeb --no-daemon
+          ./gradlew :composeApp:packageAppImage --no-daemon
       - name: Upload Linux .deb artifact
         if: startsWith(github.ref, 'refs/tags/V') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
