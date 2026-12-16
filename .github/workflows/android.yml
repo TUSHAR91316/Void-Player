@@ -5,22 +5,38 @@ permissions:
 
 on:
   push:
-    branches: [main, v2]
+    branches: [main]
     tags: ['V*']
-    paths-ignore:
-      - 'desktop-winui/**'
-      - 'desktop-winui.Tests/**'
-      - '**.md'
+    paths:
+      - 'androidApp/**'
+      - 'composeApp/**'
+      - 'gradle/**'
+      - 'test-fixtures/**'
+      - 'fastlane/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/android.yml'
+      - '!composeApp/src/desktopMain/**'
+      - '!composeApp/src/desktopTest/**'
   pull_request:
-    paths-ignore:
-      - 'desktop-winui/**'
-      - 'desktop-winui.Tests/**'
-      - '**.md'
+    paths:
+      - 'androidApp/**'
+      - 'composeApp/**'
+      - 'gradle/**'
+      - 'test-fixtures/**'
+      - 'fastlane/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/android.yml'
+      - '!composeApp/src/desktopMain/**'
+      - '!composeApp/src/desktopTest/**'
   workflow_dispatch:
 
 concurrency:
   group: android-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/v2' && !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:
@@ -52,7 +68,10 @@ jobs:
   fdroid-release:
     name: F-Droid Release Verification
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: |
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      startsWith(github.ref, 'refs/tags/V') ||
+      github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

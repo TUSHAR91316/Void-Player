@@ -1,0 +1,4 @@
+- Added Android Auto browse tree and voice search support via Media3 MediaLibraryService.
+- Added opt-in Now Playing spectrum visualizer (Off, Bars, Line) with zero microphone permissions.
+- Added Android Baseline Profile for faster cold startup and smoother scrolling.
+- Added Linux AppImage packaging, Flathub manifest, and HiDPI display scaling.
