@@ -1,4 +1,4 @@
-- Added Android Auto browse tree and voice search support via Media3 MediaLibraryService.
-- Added opt-in Now Playing spectrum visualizer (Off, Bars, Line) with zero microphone permissions.
-- Added Android Baseline Profile for faster cold startup and smoother scrolling.
-- Added Linux AppImage packaging, Flathub manifest, and HiDPI display scaling.
+- Added Android Auto support to browse your library and play songs by voice from your car display.
+- Added an opt-in Now Playing spectrum visualizer (Bars and Line) with zero microphone permissions.
+- Improved app startup speed and library scrolling smoothness.
+- Added Linux HiDPI display scaling and packaging improvements.
