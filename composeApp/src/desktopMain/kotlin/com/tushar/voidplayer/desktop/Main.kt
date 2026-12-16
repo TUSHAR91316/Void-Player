@@ -30,8 +30,9 @@ import java.io.PrintWriter
 import java.io.StringWriter
 
 fun main(args: Array<String>) {
+    configureHiDpiScale()
     installCrashLogger()
-    LrclibApi.appVersion = "2.6.0"
+    LrclibApi.appVersion = "2.7.0"
 
     val repository = LinuxSongRepository()
     VoidTheme.mode = VoidThemeMode.fromKey(repository.uiTheme())
@@ -212,5 +213,14 @@ private fun installCrashLogger() {
             XdgPaths.crashLogFile.appendText("\n[${java.time.Instant.now()}] Thread=${thread.name}\n$sw\n")
         }
         previous?.uncaughtException(thread, throwable)
+    }
+}
+
+private fun configureHiDpiScale() {
+    if (!System.getProperty("sun.java2d.uiScale").isNullOrBlank()) return
+    val scale = System.getenv("GDK_SCALE")?.trim()?.toDoubleOrNull()
+        ?: System.getenv("QT_SCALE_FACTOR")?.trim()?.toDoubleOrNull()
+    if (scale != null && scale > 1.0 && scale <= 4.0) {
+        System.setProperty("sun.java2d.uiScale", scale.toString())
     }
 }

@@ -22,6 +22,7 @@
     <Compile Include="..\desktop-winui\Services\ReplayGainAndAutoEq.cs" Link="Linked\ReplayGainAndAutoEq.cs" />
     <Compile Include="..\desktop-winui\Services\FolderTree.cs" Link="Linked\FolderTree.cs" />
     <Compile Include="..\desktop-winui\Services\SqliteLibraryStore.cs" Link="Linked\SqliteLibraryStore.cs" />
+    <Compile Include="..\desktop-winui\Services\SpectrumAnalyzer.cs" Link="Linked\SpectrumAnalyzer.cs" />
     <Compile Include="..\desktop-winui\Models\AudioCodecInfo.cs" Link="Linked\AudioCodecInfo.cs" />
     <Compile Include="..\desktop-winui\Models\AiInsightsData.cs" Link="Linked\AiInsightsData.cs" />
   </ItemGroup>

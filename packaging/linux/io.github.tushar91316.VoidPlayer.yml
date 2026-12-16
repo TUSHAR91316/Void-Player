@@ -1,0 +1,46 @@
+app-id: io.github.tushar91316.VoidPlayer
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.openjdk21
+command: void-player
+
+finish-args:
+  - --socket=pulseaudio
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=xdg-music
+  - --own-name=org.mpris.MediaPlayer2.VoidPlayer
+  - --own-name=io.github.tushar91316.VoidPlayer
+  - --talk-name=org.freedesktop.portal.*
+
+modules:
+  - name: libvlc
+    config-opts:
+      - --disable-vlc
+      - --disable-qt
+      - --disable-skins2
+      - --disable-lua
+      - --disable-v4l2
+    sources:
+      - type: archive
+        url: https://download.videolan.org/pub/videolan/vlc/3.0.21/vlc-3.0.21.tar.xz
+        sha256: 24dbbe1d7dfaeea0994d5def0bbde200177347136dbfe573f5b6a4cee25afbb0
+
+  - name: void-player
+    buildsystem: simple
+    build-options:
+      env:
+        JAVA_HOME: /usr/lib/sdk/openjdk21/jvm/openjdk-21
+        PATH: /usr/lib/sdk/openjdk21/bin:/app/bin:/usr/bin
+    build-commands:
+      - ./gradlew :composeApp:createDistributable --no-daemon
+      - cp -r composeApp/build/compose/binaries/main/app/void-player/* /app/
+      - install -Dm644 composeApp/src/desktopMain/resources/linux/void-player.desktop /app/share/applications/io.github.tushar91316.VoidPlayer.desktop
+      - install -Dm644 packaging/linux/io.github.tushar91316.VoidPlayer.metainfo.xml /app/share/metainfo/io.github.tushar91316.VoidPlayer.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..

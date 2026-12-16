@@ -2,6 +2,9 @@ package com.tushar.voidplayer.player
 
 import com.tushar.voidplayer.model.Song
 import com.tushar.voidplayer.utils.ReplayGainMode
+import com.tushar.voidplayer.utils.SpectrumAnalyzer
+import com.tushar.voidplayer.utils.VisualizerMode
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 data class EqPreset(val id: String, val name: String, val bandsDb: List<Float>, val isBuiltIn: Boolean = false)
@@ -23,6 +26,10 @@ interface AudioPlayer {
     val customEqPresets: StateFlow<List<EqPreset>>
     val replayGainMode: StateFlow<ReplayGainMode>
     val isAutoVibeEqEnabled: StateFlow<Boolean>
+    val visualizerMode: StateFlow<VisualizerMode>
+        get() = MutableStateFlow(VisualizerMode.OFF)
+    val spectrumBands: StateFlow<FloatArray>
+        get() = MutableStateFlow(FloatArray(SpectrumAnalyzer.BAND_COUNT))
 
     fun play(song: Song)
     /**
@@ -74,6 +81,7 @@ interface AudioPlayer {
     fun setAiDjFlowEnabled(enabled: Boolean)
     fun setReplayGainMode(mode: ReplayGainMode)
     fun setAutoVibeEqEnabled(enabled: Boolean)
+    fun setVisualizerMode(mode: VisualizerMode) {}
 
     enum class RepeatMode {
         OFF, ONE, ALL

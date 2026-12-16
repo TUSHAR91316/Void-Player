@@ -355,6 +355,48 @@ class VoidDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         }
     }
 
+    /**
+     * Rebuilds the library without touching MediaStore or SAF. The media library service
+     * uses this on a cold start, when Android Auto binds the service before any Activity
+     * has run and the in-memory [LibraryStore] is still empty (V2.7 §2.2).
+     */
+    fun loadSongsSnapshot(): List<Song> {
+        val favoriteIds = getFavoriteIds()
+        val songs = ArrayList<Song>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, title, artist, album, duration, uri, genre, bpm, musical_key,
+                   acoustic_energy, dominant_mood, rg_track, rg_album, folder_path
+            FROM songs
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                songs.add(
+                    Song(
+                        id = id,
+                        title = c.getString(1),
+                        artist = c.getString(2),
+                        album = c.getString(3),
+                        duration = c.getLong(4),
+                        uri = c.getString(5),
+                        isFavorite = id in favoriteIds,
+                        genre = c.getString(6),
+                        bpm = c.getInt(7),
+                        musicalKey = c.getString(8),
+                        acousticEnergy = c.getDouble(9).toFloat(),
+                        dominantMood = c.getString(10),
+                        replayGainTrackDb = if (c.isNull(11)) null else c.getDouble(11).toFloat(),
+                        replayGainAlbumDb = if (c.isNull(12)) null else c.getDouble(12).toFloat(),
+                        folderPath = c.getString(13)
+                    )
+                )
+            }
+        }
+        return songs
+    }
+
     fun loadListeningStats(): MutableMap<Long, ListeningStats> {
         val map = mutableMapOf<Long, ListeningStats>()
         readableDatabase.rawQuery(

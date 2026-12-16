@@ -34,8 +34,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.tushar.voidplayer.utils.VisualizerMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -243,6 +245,20 @@ fun NowPlayingScreen(
                                         contentDescription = null,
                                         tint = accentColor,
                                         modifier = Modifier.size(96.dp)
+                                    )
+                                }
+                                val visualizerMode by player.visualizerMode.collectAsState()
+                                if (visualizerMode != VisualizerMode.OFF) {
+                                    val spectrumBands by player.spectrumBands.collectAsState()
+                                    NowPlayingVisualizerOverlay(
+                                        bands = spectrumBands,
+                                        mode = visualizerMode,
+                                        accentColor = accentColor,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(72.dp)
+                                            .clearAndSetSemantics {}
                                     )
                                 }
                             }
@@ -1216,4 +1232,50 @@ private fun formatSongTime(millis: Long): String {
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
     return "${minutes}:${seconds.toString().padStart(2, '0')}"
+}
+
+@Composable
+private fun NowPlayingVisualizerOverlay(
+    bands: FloatArray,
+    mode: VisualizerMode,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        if (bands.isEmpty()) return@Canvas
+        val w = size.width
+        val h = size.height
+        val count = bands.size
+        when (mode) {
+            VisualizerMode.BARS -> {
+                val step = w / count
+                val barW = (step * 0.62f).coerceAtLeast(2f)
+                for (i in 0 until count) {
+                    val v = bands[i].coerceIn(0f, 1f)
+                    val barH = (h * 0.85f * v).coerceAtLeast(2f)
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = 0.78f),
+                        topLeft = androidx.compose.ui.geometry.Offset(i * step + (step - barW) / 2f, h - barH),
+                        size = androidx.compose.ui.geometry.Size(barW, barH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW / 2f, barW / 2f)
+                    )
+                }
+            }
+            VisualizerMode.LINE -> {
+                val path = androidx.compose.ui.graphics.Path()
+                val step = if (count > 1) w / (count - 1) else w
+                for (i in 0 until count) {
+                    val x = i * step
+                    val y = h - (h * 0.85f * bands[i].coerceIn(0f, 1f)) - 2f
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                drawPath(
+                    path = path,
+                    color = accentColor.copy(alpha = 0.9f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
+                )
+            }
+            VisualizerMode.OFF -> Unit
+        }
+    }
 }

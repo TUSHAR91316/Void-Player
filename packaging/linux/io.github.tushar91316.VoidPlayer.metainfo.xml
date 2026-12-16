@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tushar91316.VoidPlayer</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Void Player</name>
+  <summary>Offline Hi-Fi local music player with equalizer, ReplayGain, and mood playlists</summary>
+  <description>
+    <p>
+      Void Player is an offline-first local audio player with zero ads and zero telemetry.
+      It supports FLAC, MP3, AAC, OGG, Opus, and WAV playback, 10-band equalizer presets,
+      ReplayGain volume leveling, tag and cover editing, M3U/M3U8 playlists, synced LRC lyrics,
+      SQLite FTS5 search, and MPRIS2 desktop media controls.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.tushar91316.VoidPlayer.desktop</launchable>
+  <url type="homepage">https://github.com/TUSHAR91316/Void-Player</url>
+  <url type="bugtracker">https://github.com/TUSHAR91316/Void-Player/issues</url>
+  <developer id="io.github.tushar91316">
+    <name>Byte-Labs</name>
+  </developer>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="2.7.0" date="2026-12-16">
+      <description>
+        <p>Added opt-in spectrum visualizer, Linux AppImage/Flatpak packaging, and HiDPI scaling.</p>
+      </description>
+    </release>
+  </releases>
+</component>

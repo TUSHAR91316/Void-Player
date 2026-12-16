@@ -16,6 +16,7 @@ public sealed class PlayerSettings
     public bool IsNormalizationEnabled { get; set; } = true;
     public ReplayGainMode ReplayGainMode { get; set; } = ReplayGainMode.Off;
     public bool IsAutoVibeEqEnabled { get; set; }
+    public string VisualizerMode { get; set; } = "off";
     public string UiTheme { get; set; } = "graphite";
     public bool IsSmartFlowEnabled { get; set; } = true;
     public string EqualizerPreset { get; set; } = "Flat";

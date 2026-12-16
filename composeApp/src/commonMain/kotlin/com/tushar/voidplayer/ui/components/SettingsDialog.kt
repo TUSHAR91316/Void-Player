@@ -84,6 +84,7 @@ import com.tushar.voidplayer.ui.theme.VoidThemeMode
 import com.tushar.voidplayer.utils.ReplayGainMode
 import com.tushar.voidplayer.utils.SleepTimerManager
 import com.tushar.voidplayer.utils.UpdateInfo
+import com.tushar.voidplayer.utils.VisualizerMode
 import kotlinx.coroutines.launch
 
 @Composable
@@ -103,6 +104,7 @@ fun AudioSettingsScreen(
     val currentPreset by player.currentEqPreset.collectAsState()
     val customPresets by player.customEqPresets.collectAsState()
     val isAutoVibeEqEnabled by player.isAutoVibeEqEnabled.collectAsState()
+    val visualizerMode by player.visualizerMode.collectAsState()
 
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -153,6 +155,8 @@ fun AudioSettingsScreen(
                 onToggleCompressor = { player.toggleNormalization() },
                 replayGainMode = replayGainMode,
                 onSelectReplayGain = { player.setReplayGainMode(it) },
+                visualizerMode = visualizerMode,
+                onSelectVisualizer = { player.setVisualizerMode(it) },
                 accentColor = accentColor
             )
 
@@ -365,6 +369,8 @@ private fun AudioProcessingCard(
     onToggleCompressor: () -> Unit,
     replayGainMode: ReplayGainMode,
     onSelectReplayGain: (ReplayGainMode) -> Unit,
+    visualizerMode: VisualizerMode,
+    onSelectVisualizer: (VisualizerMode) -> Unit,
     accentColor: Color
 ) {
     SettingsCard {
@@ -396,6 +402,24 @@ private fun AudioProcessingCard(
                         FilterChip(
                             selected = replayGainMode == mode,
                             onClick = { onSelectReplayGain(mode) },
+                            label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                            colors = settingsChipColors(accentColor)
+                        )
+                    }
+                }
+            }
+            Column {
+                Text("Visualizer", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Uses the app's own audio. No microphone access.", color = SecondaryText, fontSize = 12.sp)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VisualizerMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = visualizerMode == mode,
+                            onClick = { onSelectVisualizer(mode) },
                             label = { Text(mode.label, maxLines = 1, softWrap = false) },
                             colors = settingsChipColors(accentColor)
                         )

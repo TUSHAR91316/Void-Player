@@ -88,3 +88,138 @@ jobs:
           name: android-release-apk
           retention-days: 14
           path: androidApp/build/outputs/apk/release/*.apk
+
+  # V2.7 §7: detect non-reproducible F-Droid builds. Runs on PRs that touch the
+  # Android/Gradle build, and on release tags / manual dispatches.
+  changes:
+    name: Detect Android/Gradle changes
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    outputs:
+      relevant: ${{ steps.filter.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check changed paths
+        id: filter
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+          files=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          echo "$files"
+          if echo "$files" | grep -qE '^(androidApp/|composeApp/|gradle/|build\.gradle\.kts$|settings\.gradle\.kts$|gradle\.properties$)'; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  fdroid-repro:
+    name: F-Droid Reproducibility Guard
+    runs-on: ubuntu-latest
+    needs: changes
+    if: |
+      always() && (
+        (github.event_name == 'pull_request' && needs.changes.outputs.relevant == 'true') ||
+        startsWith(github.ref, 'refs/tags/V') ||
+        github.event_name == 'workflow_dispatch'
+      )
+    steps:
+      - name: Checkout A (workspace root)
+        uses: actions/checkout@v4
+      - name: Checkout B (different path length)
+        uses: actions/checkout@v4
+        with:
+          path: repro-b-longer-path
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Build F-Droid release in checkout A
+        env:
+          VOID_DISTRIBUTION: fdroid
+        run: ./gradlew :androidApp:assembleRelease --no-daemon --no-build-cache --no-configuration-cache
+      - name: Build F-Droid release in checkout B
+        working-directory: repro-b-longer-path
+        env:
+          VOID_DISTRIBUTION: fdroid
+        run: ./gradlew :androidApp:assembleRelease --no-daemon --no-build-cache --no-configuration-cache
+      - name: Compare signature-stripped APK hashes
+        id: compare
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks_a=(androidApp/build/outputs/apk/release/*.apk)
+          apks_b=(repro-b-longer-path/androidApp/build/outputs/apk/release/*.apk)
+          [ "${#apks_a[@]}" -eq 1 ] || { echo "Expected exactly one release APK in checkout A, found ${#apks_a[@]}"; exit 1; }
+          [ "${#apks_b[@]}" -eq 1 ] || { echo "Expected exactly one release APK in checkout B, found ${#apks_b[@]}"; exit 1; }
+          apk_a="${apks_a[0]}"
+          apk_b="${apks_b[0]}"
+          echo "A: $apk_a"
+          echo "B: $apk_b"
+          # Strip v1/v2/v3 signatures so only build content is compared.
+          python3 - "$apk_a" "$apk_b" <<'PY'
+          import io, struct, sys, zipfile
+
+          def strip_signature(src, dst):
+              data = open(src, 'rb').read()
+              eocd = data.rfind(b'PK\x05\x06')
+              if eocd < 0:
+                  raise SystemExit(f'{src}: not a ZIP/APK')
+              cd_offset = struct.unpack_from('<I', data, eocd + 16)[0]
+              if cd_offset >= 24 and data[cd_offset - 16:cd_offset] == b'APK Sig Block 42':
+                  block_size = struct.unpack_from('<Q', data, cd_offset - 24)[0]
+                  block_start = cd_offset - block_size - 8
+                  if block_start < 0:
+                      raise SystemExit(f'{src}: invalid APK Signing Block')
+                  data = data[:block_start] + data[cd_offset:]
+                  eocd = data.rfind(b'PK\x05\x06')
+                  struct.pack_into('<I', data, eocd + 16, block_start)
+              with zipfile.ZipFile(io.BytesIO(data)) as zin:
+                  v1 = {i.filename for i in zin.infolist()
+                        if i.filename.startswith('META-INF/') and (
+                            i.filename == 'META-INF/MANIFEST.MF'
+                            or i.filename.endswith(('.SF', '.RSA', '.DSA', '.EC')))}
+                  if v1:
+                      out = io.BytesIO()
+                      with zipfile.ZipFile(out, 'w') as zout:
+                          for info in zin.infolist():
+                              if info.filename not in v1:
+                                  zout.writestr(info, zin.read(info.filename))
+                      data = out.getvalue()
+              open(dst, 'wb').write(data)
+
+          strip_signature(sys.argv[1], 'repro-a-unsigned.apk')
+          strip_signature(sys.argv[2], 'repro-b-unsigned.apk')
+          PY
+          hash_a=$(sha256sum repro-a-unsigned.apk | cut -d' ' -f1)
+          hash_b=$(sha256sum repro-b-unsigned.apk | cut -d' ' -f1)
+          echo "Unsigned SHA-256 A: $hash_a"
+          echo "Unsigned SHA-256 B: $hash_b"
+          if [ "$hash_a" != "$hash_b" ]; then
+            echo "::error title=F-Droid reproducibility::Signature-stripped APK hashes differ ($hash_a != $hash_b)"
+            exit 1
+          fi
+          echo "F-Droid release APK is reproducible."
+      - name: Generate diffoscope report on mismatch
+        if: steps.compare.outcome == 'failure'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y diffoscope
+          diffoscope --text repro-diffoscope-report.txt repro-a-unsigned.apk repro-b-unsigned.apk || true
+      - name: Upload APKs and diffoscope report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fdroid-repro-apks
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            androidApp/build/outputs/apk/release/*.apk
+            repro-b-longer-path/androidApp/build/outputs/apk/release/*.apk
+            repro-a-unsigned.apk
+            repro-b-unsigned.apk
+            repro-diffoscope-report.txt

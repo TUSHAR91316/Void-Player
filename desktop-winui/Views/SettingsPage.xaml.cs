@@ -41,6 +41,7 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
             ApplySleepButtonState(ViewModel.IsSleepTimerActive ? ViewModel.SleepTimerMinutesRemaining : 0);
             ApplyThemeSelection(ViewModel.UiTheme);
             ApplyReplayGainSelection(ViewModel.Player.ReplayGainMode);
+            ApplyVisualizerSelection(ViewModel.VisualizerMode);
             ApplyEqualizerSliders(ViewModel.Player.EqualizerBands);
             ApplyEqualizerPresetButtonState(ViewModel.Player.EqualizerPreset);
             RefreshCustomEqPresetButtons();
@@ -112,6 +113,40 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
             Enum.TryParse<VoidPlayer.WinUI.Services.ReplayGainMode>(tag, ignoreCase: true, out var mode))
         {
             ViewModel.Player.ReplayGainMode = mode;
+            ViewModel.SaveSettings();
+        }
+    }
+
+    private bool _suppressVisualizerSelection;
+
+    private void ApplyVisualizerSelection(string modeKey)
+    {
+        _suppressVisualizerSelection = true;
+        try
+        {
+            for (int i = 0; i < VisualizerComboBox.Items.Count; i++)
+            {
+                if (VisualizerComboBox.Items[i] is ComboBoxItem item &&
+                    string.Equals(item.Tag?.ToString(), modeKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    VisualizerComboBox.SelectedIndex = i;
+                    return;
+                }
+            }
+            VisualizerComboBox.SelectedIndex = 0;
+        }
+        finally
+        {
+            _suppressVisualizerSelection = false;
+        }
+    }
+
+    private void OnVisualizerSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressVisualizerSelection || ViewModel == null) return;
+        if (VisualizerComboBox.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        {
+            ViewModel.VisualizerMode = tag;
             ViewModel.SaveSettings();
         }
     }

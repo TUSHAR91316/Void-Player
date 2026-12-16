@@ -1,6 +1,5 @@
 package com.tushar.voidplayer.player
 
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.Equalizer
@@ -14,10 +13,14 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.session.MediaSession
-import com.tushar.voidplayer.MainActivity
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import com.tushar.voidplayer.model.Song
+import com.tushar.voidplayer.utils.SpectrumAnalyzer
+import com.tushar.voidplayer.utils.VisualizerMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,10 +41,70 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
         .build()
 
-    // Use the default ExoPlayer configuration without custom buffers or renderers.
-    // which caused OOM and codec-loading crashes on many devices.
-    private val player = ExoPlayer.Builder(context)
-        .build()
+    private val visualizerAudioPrefs = context.getSharedPreferences("VoidPlayerAudioSettings", Context.MODE_PRIVATE)
+    private val initialVisualizerMode = VisualizerMode.fromKey(visualizerAudioPrefs.getString("visualizer_mode", "off"))
+    private val spectrumAnalyzer = SpectrumAnalyzer()
+    private val pcmScratch = FloatArray(SpectrumAnalyzer.FFT_SIZE)
+    private var visualizerSampleRateHz = 44100
+    private var visualizerChannels = 2
+    private var lastSpectrumEmitMs = 0L
+
+    private val _visualizerMode = MutableStateFlow(initialVisualizerMode)
+    override val visualizerMode: StateFlow<VisualizerMode> = _visualizerMode.asStateFlow()
+
+    private val _spectrumBands = MutableStateFlow(FloatArray(SpectrumAnalyzer.BAND_COUNT))
+    override val spectrumBands: StateFlow<FloatArray> = _spectrumBands.asStateFlow()
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private val visualizerSink = object : TeeAudioProcessor.AudioBufferSink {
+        override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+            visualizerSampleRateHz = sampleRateHz.coerceAtLeast(8000)
+            visualizerChannels = channelCount.coerceAtLeast(1)
+        }
+
+        override fun handleBuffer(buffer: java.nio.ByteBuffer) {
+            if (_visualizerMode.value == VisualizerMode.OFF || !_isPlaying.value) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastSpectrumEmitMs < 33L) return
+            lastSpectrumEmitMs = now
+
+            val dup = buffer.asReadOnlyBuffer().order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val totalShorts = dup.remaining() / 2
+            val ch = visualizerChannels
+            val frames = minOf(totalShorts / ch, SpectrumAnalyzer.FFT_SIZE)
+            if (frames <= 0) return
+
+            for (i in 0 until frames) {
+                var sum = 0f
+                for (c in 0 until ch) {
+                    sum += dup.short / 32768f
+                }
+                pcmScratch[i] = sum / ch
+            }
+            val bands = spectrumAnalyzer.analyze(pcmScratch, frames, visualizerSampleRateHz, 1f / 30f)
+            _spectrumBands.value = bands.copyOf()
+        }
+    }
+
+    // Use the default ExoPlayer configuration unless the opt-in visualizer is enabled at startup,
+    // in which case only buildAudioSink() adds TeeAudioProcessor (no custom buffers/renderers).
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private val player = ExoPlayer.Builder(context).apply {
+        if (initialVisualizerMode != VisualizerMode.OFF) {
+            val renderersFactory = object : DefaultRenderersFactory(context) {
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean
+                ): AudioSink {
+                    return DefaultAudioSink.Builder(context)
+                        .setAudioProcessors(arrayOf(TeeAudioProcessor(visualizerSink)))
+                        .build()
+                }
+            }
+            setRenderersFactory(renderersFactory)
+        }
+    }.build()
         .apply {
             setAudioAttributes(audioAttributes, true)
             setHandleAudioBecomingNoisy(true)
@@ -54,8 +117,10 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         }
 
     private val scope = CoroutineScope(Dispatchers.Main)
-    
-    private var mediaSession: MediaSession? = null
+
+    /** The session lives in [PlaybackService]; this player is still owned by the Application. */
+    internal val exoPlayer: ExoPlayer get() = player
+
     private var androidEqualizer: Equalizer? = null
     private var equalizerSessionId: Int = 0
     private var dynamicsProcessing: DynamicsProcessing? = null
@@ -136,13 +201,6 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     private var restoringPlayback = false
 
     init {
-        val intent = Intent(context, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-        
-        mediaSession = MediaSession.Builder(context, player)
-            .setSessionActivity(pendingIntent)
-            .build()
-
         loadSavedAudioSettings()
 
         player.addListener(object : Player.Listener {
@@ -513,6 +571,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
             _currentEqPreset.value = audioPrefs.getString("eq_preset", "Flat") ?: "Flat"
             _replayGainMode.value = com.tushar.voidplayer.utils.ReplayGainMode.fromKey(audioPrefs.getString("replay_gain_mode", "off"))
             _isAutoVibeEqEnabled.value = audioPrefs.getBoolean("auto_vibe_eq", false)
+            _visualizerMode.value = VisualizerMode.fromKey(audioPrefs.getString("visualizer_mode", "off"))
         } catch (e: Throwable) {
             e.printStackTrace()
         }
@@ -535,6 +594,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
                 .putBoolean("ai_dj_flow", _isAiDjFlowEnabled.value)
                 .putString("replay_gain_mode", _replayGainMode.value.storageKey)
                 .putBoolean("auto_vibe_eq", _isAutoVibeEqEnabled.value)
+                .putString("visualizer_mode", _visualizerMode.value.storageKey)
                 .apply()
         } catch (e: Throwable) {
             e.printStackTrace()
@@ -832,7 +892,53 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         }
     }
 
-    fun getMediaSession(): MediaSession? = mediaSession
+    /**
+     * Replaces the player's song bookkeeping with a queue that the media session is about
+     * to set on ExoPlayer. The session cannot use [setPlaylist] itself because Media3
+     * applies the returned MediaItems to the same ExoPlayer instance.
+     */
+    internal fun prepareSessionQueue(songs: List<Song>) {
+        playlist = songs
+        _currentQueue.value = songs
+        if (songs.isEmpty()) {
+            _currentSong.value = null
+            activeTrackId = null
+        }
+    }
+
+    /** Keeps the song bookkeeping in step when the car appends items to the queue. */
+    internal fun appendSessionQueue(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val merged = playlist.toMutableList()
+        val ids = merged.mapTo(HashSet(merged.size * 2)) { it.id }
+        for (song in songs) {
+            if (ids.add(song.id)) merged += song
+        }
+        playlist = merged
+        _currentQueue.value = merged
+    }
+
+    /** Artwork URI for the media session's browse tree, reusing the notification cache. */
+    internal fun artworkUriForAuto(song: Song): Uri? = artworkUriFor(song)
+
+    internal fun resumeQueueIds(): List<Long> = runCatching {
+        val json = org.json.JSONArray(audioPrefs.getString("resume_queue_ids", "[]") ?: "[]")
+        (0 until json.length()).mapNotNull { json.optLong(it).takeIf { id -> id != 0L } }
+    }.getOrDefault(emptyList())
+
+    internal fun resumeSongId(): Long =
+        audioPrefs.getLong("resume_song_id", resumeQueueIds().firstOrNull() ?: 0L)
+
+    internal fun resumePositionMs(): Long =
+        audioPrefs.getLong("resume_position_ms", 0L).coerceAtLeast(0L)
+
+    /** Starts the AI DJ radio from a song in [songs] and lets the DJ choose what follows. */
+    internal fun startAiDjFlow(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        setPlaylist(songs)
+        setAiDjFlowEnabled(true)
+        play(songs.random())
+    }
 
     override fun setPlaylist(songs: List<Song>) {
         this.playlist = songs
@@ -1061,6 +1167,15 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         saveAudioSettings()
     }
 
+    override fun setVisualizerMode(mode: VisualizerMode) {
+        _visualizerMode.value = mode
+        if (mode == VisualizerMode.OFF) {
+            spectrumAnalyzer.reset()
+            _spectrumBands.value = FloatArray(SpectrumAnalyzer.BAND_COUNT)
+        }
+        saveAudioSettings()
+    }
+
     private fun applyPlaybackVolume() {
         val song = _currentSong.value
         val gainDb = com.tushar.voidplayer.utils.AudioDspHelpers.selectReplayGainDb(
@@ -1197,8 +1312,6 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         savePlaybackSnapshot()
         aiDjJob?.cancel()
         scope.cancel()
-        mediaSession?.release()
-        mediaSession = null
         try {
             androidEqualizer?.release()
         } catch (e: Throwable) { e.printStackTrace() }

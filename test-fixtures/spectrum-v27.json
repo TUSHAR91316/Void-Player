@@ -1,0 +1,32 @@
+{
+  "sampleRateHz": 44100,
+  "fftSize": 1024,
+  "bandCount": 32,
+  "cases": [
+    {
+      "name": "silence",
+      "type": "silence",
+      "peakBand": -1,
+      "minPeakValue": 0.0,
+      "maxValue": 0.001
+    },
+    {
+      "name": "sine_440hz",
+      "type": "sine",
+      "freqHz": 440.0,
+      "amplitude": 0.8,
+      "peakBand": 12,
+      "minPeakValue": 0.55,
+      "maxNeighborLeak": 0.25
+    },
+    {
+      "name": "sine_4000hz",
+      "type": "sine",
+      "freqHz": 4000.0,
+      "amplitude": 0.8,
+      "peakBand": 24,
+      "minPeakValue": 0.55,
+      "maxNeighborLeak": 0.25
+    }
+  ]
+}

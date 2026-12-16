@@ -42,3 +42,7 @@ When a tag matching `V%v` (e.g. `V2.6.0`) is pushed to GitHub, F-Droid's checkup
 4. Attach `androidApp/build/outputs/apk/release/VoidPlayer-<versionName>-release.apk` to the GitHub release for tag `V<versionName>`.
 5. The `fdroid-release` job in `.github/workflows/android.yml` validates the package name, tag name, and changelog.
 6. F-Droid's checkupdates bot will pick up the new tag automatically.
+
+## Reproducibility guard
+
+The `fdroid-repro` job in `.github/workflows/android.yml` builds `:androidApp:assembleRelease` with `VOID_DISTRIBUTION=fdroid` twice in clean checkouts at different paths, strips APK signatures (v1/v2/v3), and fails if the unsigned SHA-256 hashes differ. On mismatch it uploads both APKs and a `diffoscope` report as artifacts. It runs on pull requests that touch `androidApp/`, `composeApp/`, `gradle/`, `build.gradle.kts`, `settings.gradle.kts` or `gradle.properties`, and on `V*` tags / manual dispatches.

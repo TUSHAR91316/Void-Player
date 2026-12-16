@@ -85,6 +85,41 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial string UiTheme { get; set; } = "graphite";
 
+    [ObservableProperty]
+    public partial string VisualizerMode { get; set; } = "off";
+
+    [ObservableProperty]
+    public partial float[] SpectrumBands { get; set; } = new float[SpectrumAnalyzer.BandCount];
+
+    private ProcessLoopbackCapture? _visualizerCapture;
+
+    partial void OnVisualizerModeChanged(string value)
+    {
+        UpdateVisualizerCaptureState();
+    }
+
+    public void UpdateVisualizerCaptureState()
+    {
+        bool shouldRun = !string.Equals(VisualizerMode, "off", StringComparison.OrdinalIgnoreCase) && Player.IsPlaying;
+        if (shouldRun)
+        {
+            if (_visualizerCapture == null)
+            {
+                _visualizerCapture = new ProcessLoopbackCapture();
+                _visualizerCapture.BandsUpdated += bands =>
+                {
+                    _dispatcherQueue?.TryEnqueue(() => SpectrumBands = bands);
+                };
+            }
+            _visualizerCapture.Start();
+        }
+        else
+        {
+            _visualizerCapture?.Stop();
+            SpectrumBands = new float[SpectrumAnalyzer.BandCount];
+        }
+    }
+
     // Sleep Timer
     [ObservableProperty]
     public partial int SleepTimerMinutesRemaining { get; set; }
@@ -620,6 +655,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             IsNormalizationEnabled = Player.IsNormalizationEnabled,
             ReplayGainMode = Player.ReplayGainMode,
             IsAutoVibeEqEnabled = Player.IsAutoVibeEqEnabled,
+            VisualizerMode = VisualizerMode,
             UiTheme = UiTheme,
             IsSmartFlowEnabled = IsSmartFlowActive,
             EqualizerPreset = Player.EqualizerPreset,
@@ -648,6 +684,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             IsNormalizationEnabled = Player.IsNormalizationEnabled,
             ReplayGainMode = Player.ReplayGainMode,
             IsAutoVibeEqEnabled = Player.IsAutoVibeEqEnabled,
+            VisualizerMode = VisualizerMode,
             UiTheme = UiTheme,
             IsSmartFlowEnabled = IsSmartFlowActive,
             EqualizerPreset = Player.EqualizerPreset,
@@ -666,6 +703,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _visualizerCapture?.Dispose();
+        _visualizerCapture = null;
         Library.Flush();
         SaveSettingsImmediate();
         _sleepTimer?.Dispose();

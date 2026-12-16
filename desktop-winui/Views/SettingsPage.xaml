@@ -202,6 +202,32 @@
                             <ComboBoxItem Content="Album" Tag="Album"/>
                         </ComboBox>
                     </Grid>
+                    <!-- Visualizer Mode -->
+                    <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2" Margin="0,0,12,0">
+                            <TextBlock Text="Visualizer"
+                                       FontSize="13"
+                                       FontWeight="Medium"/>
+                            <TextBlock Text="Uses the app's own audio. No microphone access."
+                                       FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <ComboBox x:Name="VisualizerComboBox"
+                                  Grid.Column="1"
+                                  MinWidth="120"
+                                  AutomationProperties.Name="Visualizer mode"
+                                  SelectionChanged="OnVisualizerSelectionChanged"
+                                  VerticalAlignment="Center">
+                            <ComboBoxItem Content="Off" Tag="off"/>
+                            <ComboBoxItem Content="Bars" Tag="bars"/>
+                            <ComboBoxItem Content="Line" Tag="line"/>
+                        </ComboBox>
+                    </Grid>
                     <Grid Margin="0,4,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>

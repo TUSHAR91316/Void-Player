@@ -41,9 +41,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends libvlc-dev vlc-plugin-base
       - name: Run desktop unit tests
         run: ./gradlew :composeApp:desktopTest --no-daemon
-      - name: Package .deb on tags
+      - name: Package .deb and AppImage on tags
         if: startsWith(github.ref, 'refs/tags/V') || github.event_name == 'workflow_dispatch'
-        run: ./gradlew :composeApp:packageDeb --no-daemon
+        run: ./gradlew :composeApp:packageDeb :composeApp:packageAppImage --no-daemon
       - name: Upload Linux .deb artifact
         if: startsWith(github.ref, 'refs/tags/V') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
@@ -51,3 +51,10 @@ jobs:
           name: voidplayer-linux-deb
           retention-days: 14
           path: composeApp/build/compose/binaries/main/deb/*.deb
+      - name: Upload Linux AppImage artifact
+        if: startsWith(github.ref, 'refs/tags/V') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: voidplayer-linux-appimage
+          retention-days: 14
+          path: composeApp/build/compose/binaries/main/appimage/*.AppImage

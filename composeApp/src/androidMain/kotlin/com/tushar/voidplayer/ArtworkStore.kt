@@ -56,7 +56,7 @@ object ArtworkStore {
         return File(File(context.cacheDir, DIRECTORY), name).isFile
     }
 
-    fun downsampleToJpeg(sourceBytes: ByteArray): ByteArray? {
+    fun downsampleToJpeg(sourceBytes: ByteArray, maxDimension: Int = MAX_DIMENSION): ByteArray? {
         var bitmap: Bitmap? = null
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -65,10 +65,10 @@ object ArtworkStore {
             // Art from loadArt() is already a small JPEG; re-encoding it only costs CPU
             // and quality, and changes the content hash for the same picture.
             if (bounds.outMimeType == "image/jpeg" &&
-                bounds.outWidth <= MAX_DIMENSION && bounds.outHeight <= MAX_DIMENSION
+                bounds.outWidth <= maxDimension && bounds.outHeight <= maxDimension
             ) return sourceBytes
             var sampleSize = 1
-            while (bounds.outWidth / sampleSize > MAX_DIMENSION || bounds.outHeight / sampleSize > MAX_DIMENSION) {
+            while (bounds.outWidth / sampleSize > maxDimension || bounds.outHeight / sampleSize > maxDimension) {
                 sampleSize *= 2
             }
             bitmap = BitmapFactory.decodeByteArray(
