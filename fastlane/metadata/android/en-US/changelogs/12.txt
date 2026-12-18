@@ -1,0 +1,3 @@
+- Fixed Android Auto album art updates when playing tracks from the car screen.
+- Fixed visualizer stability on high-resolution audio tracks.
+- Improved library thread safety and AI DJ starting track selection.

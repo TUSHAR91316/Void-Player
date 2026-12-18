@@ -223,7 +223,7 @@ class VoidLibraryCallback(
                 val preferred = preferredSongId
                     ?.let { id -> resolvedSongs.indexOfFirst { it.id == id } }
                     ?.takeIf { it >= 0 }
-                    ?: 0
+                    ?: if (aiDj && resolvedSongs.size > 1) kotlin.random.Random.nextInt(resolvedSongs.size) else 0
                 start = groupStart + preferred
             }
             for (song in resolvedSongs) {

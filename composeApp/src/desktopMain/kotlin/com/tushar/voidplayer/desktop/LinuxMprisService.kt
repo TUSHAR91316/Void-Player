@@ -70,11 +70,10 @@ internal class LinuxMprisService(
             scope.launch {
                 combine(
                     player.isPlaying,
-                    player.currentSong,
-                    player.currentPosition
-                ) { playing, song, pos ->
-                    Triple(playing, song, pos)
-                }.collect { (playing, song, _) ->
+                    player.currentSong
+                ) { playing, song ->
+                    playing to song
+                }.collect { (playing, song) ->
                     emitPropertiesChanged(playing, song)
                 }
             }

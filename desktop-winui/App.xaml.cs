@@ -69,15 +69,27 @@ public partial class App : Application
             window.DispatcherQueue.TryEnqueue(() => { window.QueueFileActivation(paths); window.Activate(); });
     }
 
+    private static readonly Lock CrashLogLock = new();
+
     internal static void WriteCrashLog(string message)
     {
-        var directory = System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VoidPlayer",
-            "logs");
-        System.IO.Directory.CreateDirectory(directory);
-        System.IO.File.AppendAllText(
-            System.IO.Path.Combine(directory, "crash.log"),
-            $"[{DateTimeOffset.Now:O}] {message}{Environment.NewLine}{Environment.NewLine}");
+        lock (CrashLogLock)
+        {
+            try
+            {
+                var directory = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "VoidPlayer",
+                    "logs");
+                System.IO.Directory.CreateDirectory(directory);
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(directory, "crash.log"),
+                    $"[{DateTimeOffset.Now:O}] {message}{Environment.NewLine}{Environment.NewLine}");
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Failed to write crash log: {ex.Message}");
+            }
+        }
     }
 }

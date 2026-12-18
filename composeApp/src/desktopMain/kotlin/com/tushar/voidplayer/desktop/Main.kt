@@ -84,6 +84,7 @@ fun main(args: Array<String>) {
             }
             onDispose {
                 watcher.close()
+                ioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
                 mpris.stop()
                 player.cleanUp()
             }

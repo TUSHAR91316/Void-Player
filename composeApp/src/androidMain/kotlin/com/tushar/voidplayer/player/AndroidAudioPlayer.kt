@@ -43,11 +43,13 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
 
     private val visualizerAudioPrefs = context.getSharedPreferences("VoidPlayerAudioSettings", Context.MODE_PRIVATE)
     private val initialVisualizerMode = VisualizerMode.fromKey(visualizerAudioPrefs.getString("visualizer_mode", "off"))
+    private val spectrumLock = Any()
     private val spectrumAnalyzer = SpectrumAnalyzer()
     private val pcmScratch = FloatArray(SpectrumAnalyzer.FFT_SIZE)
-    private var visualizerSampleRateHz = 44100
-    private var visualizerChannels = 2
-    private var lastSpectrumEmitMs = 0L
+    @Volatile private var visualizerSampleRateHz = 44100
+    @Volatile private var visualizerChannels = 2
+    @Volatile private var visualizerEncoding = androidx.media3.common.C.ENCODING_PCM_16BIT
+    @Volatile private var lastSpectrumEmitMs = 0L
 
     private val _visualizerMode = MutableStateFlow(initialVisualizerMode)
     override val visualizerMode: StateFlow<VisualizerMode> = _visualizerMode.asStateFlow()
@@ -60,6 +62,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
             visualizerSampleRateHz = sampleRateHz.coerceAtLeast(8000)
             visualizerChannels = channelCount.coerceAtLeast(1)
+            visualizerEncoding = encoding
         }
 
         override fun handleBuffer(buffer: java.nio.ByteBuffer) {
@@ -69,20 +72,42 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
             lastSpectrumEmitMs = now
 
             val dup = buffer.asReadOnlyBuffer().order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            val totalShorts = dup.remaining() / 2
             val ch = visualizerChannels
-            val frames = minOf(totalShorts / ch, SpectrumAnalyzer.FFT_SIZE)
+            val encoding = visualizerEncoding
+            val bytesPerSample = when (encoding) {
+                androidx.media3.common.C.ENCODING_PCM_16BIT -> 2
+                androidx.media3.common.C.ENCODING_PCM_24BIT -> 3
+                androidx.media3.common.C.ENCODING_PCM_32BIT,
+                androidx.media3.common.C.ENCODING_PCM_FLOAT -> 4
+                else -> return
+            }
+            val totalSamples = dup.remaining() / bytesPerSample
+            val frames = minOf(totalSamples / ch, SpectrumAnalyzer.FFT_SIZE)
             if (frames <= 0) return
 
             for (i in 0 until frames) {
                 var sum = 0f
                 for (c in 0 until ch) {
-                    sum += dup.short / 32768f
+                    val sample = when (encoding) {
+                        androidx.media3.common.C.ENCODING_PCM_16BIT -> dup.short / 32768f
+                        androidx.media3.common.C.ENCODING_PCM_24BIT -> {
+                            val b0 = dup.get().toInt() and 0xFF
+                            val b1 = dup.get().toInt() and 0xFF
+                            val b2 = dup.get().toInt()
+                            ((b2 shl 16) or (b1 shl 8) or b0) / 8388608f
+                        }
+                        androidx.media3.common.C.ENCODING_PCM_32BIT -> dup.int / 2147483648f
+                        androidx.media3.common.C.ENCODING_PCM_FLOAT -> dup.float.coerceIn(-1f, 1f)
+                        else -> 0f
+                    }
+                    sum += if (sample.isFinite()) sample else 0f
                 }
                 pcmScratch[i] = sum / ch
             }
-            val bands = spectrumAnalyzer.analyze(pcmScratch, frames, visualizerSampleRateHz, 1f / 30f)
-            _spectrumBands.value = bands.copyOf()
+            val snapshot = synchronized(spectrumLock) {
+                spectrumAnalyzer.analyze(pcmScratch, frames, visualizerSampleRateHz, 1f / 30f).copyOf()
+            }
+            _spectrumBands.value = snapshot
         }
     }
 
@@ -725,7 +750,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
 
         try {
             val currentItem = player.currentMediaItem
-            if (currentItem != null && currentItem.mediaId == songId.toString()) {
+            if (currentItem != null && com.tushar.voidplayer.auto.AutoMediaIds.songIdFromPlayerMediaId(currentItem.mediaId) == songId) {
                 val artUri = artworkUriFor(songId, art)
                 val updatedMetadata = currentItem.mediaMetadata.buildUpon()
                     .setTitle(current?.title ?: currentItem.mediaMetadata.title)
@@ -1170,7 +1195,9 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     override fun setVisualizerMode(mode: VisualizerMode) {
         _visualizerMode.value = mode
         if (mode == VisualizerMode.OFF) {
-            spectrumAnalyzer.reset()
+            synchronized(spectrumLock) {
+                spectrumAnalyzer.reset()
+            }
             _spectrumBands.value = FloatArray(SpectrumAnalyzer.BAND_COUNT)
         }
         saveAudioSettings()

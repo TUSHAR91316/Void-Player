@@ -54,6 +54,7 @@ public sealed partial class MainWindow : Window
         {
             if (RootFrame.Content is MainPage page)
             {
+                page.ViewModel.Player.PropertyChanged -= OnPlayerPropertyChanged;
                 page.ViewModel.Player.PropertyChanged += OnPlayerPropertyChanged;
                 RefreshTransportState(page.ViewModel);
                 ProcessActivatedFiles();

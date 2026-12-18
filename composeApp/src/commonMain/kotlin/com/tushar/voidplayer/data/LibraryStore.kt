@@ -34,9 +34,10 @@ class LibraryStore(
     private val _favoriteCount = MutableStateFlow(0)
     val favoriteCount: StateFlow<Int> = _favoriteCount.asStateFlow()
 
+    private val stateLock = Any()
     private var indexById = HashMap<Long, Int>()
-    private var hasLoaded = false
-    private var lastSourceKey: Pair<String?, Boolean>? = null
+    @Volatile private var hasLoaded = false
+    @Volatile private var lastSourceKey: Pair<String?, Boolean>? = null
 
     suspend fun ensureLoaded(
         pickedFolderUri: String?,
@@ -68,32 +69,36 @@ class LibraryStore(
         loadedPlaylists: List<Playlist>,
         sourceKey: Pair<String?, Boolean>
     ) {
-        val index = HashMap<Long, Int>(loadedSongs.size * 2)
-        var favs = 0
-        loadedSongs.forEachIndexed { i, song ->
-            index[song.id] = i
-            if (song.isFavorite) favs++
+        synchronized(stateLock) {
+            val index = HashMap<Long, Int>(loadedSongs.size * 2)
+            var favs = 0
+            loadedSongs.forEachIndexed { i, song ->
+                index[song.id] = i
+                if (song.isFavorite) favs++
+            }
+            indexById = index
+            _songs.value = loadedSongs
+            _playlists.value = loadedPlaylists
+            _favoriteCount.value = favs
+            lastSourceKey = sourceKey
+            hasLoaded = true
         }
-        indexById = index
-        _songs.value = loadedSongs
-        _playlists.value = loadedPlaylists
-        _favoriteCount.value = favs
-        lastSourceKey = sourceKey
-        hasLoaded = true
     }
 
     /**
      * Updates a single song in O(1) lookup time without scanning or rebuilding indices.
      */
     fun updateSong(updatedSong: Song) {
-        val idx = indexById[updatedSong.id] ?: return
-        val current = _songs.value
-        if (idx !in current.indices) return
-        val oldSong = current[idx]
-        val next = current.toMutableList().apply { set(idx, updatedSong) }
-        _songs.value = next
-        if (oldSong.isFavorite != updatedSong.isFavorite) {
-            _favoriteCount.value = (_favoriteCount.value + if (updatedSong.isFavorite) 1 else -1).coerceAtLeast(0)
+        synchronized(stateLock) {
+            val idx = indexById[updatedSong.id] ?: return
+            val current = _songs.value
+            if (idx !in current.indices) return
+            val oldSong = current[idx]
+            val next = current.toMutableList().apply { set(idx, updatedSong) }
+            _songs.value = next
+            if (oldSong.isFavorite != updatedSong.isFavorite) {
+                _favoriteCount.value = (_favoriteCount.value + if (updatedSong.isFavorite) 1 else -1).coerceAtLeast(0)
+            }
         }
     }
 

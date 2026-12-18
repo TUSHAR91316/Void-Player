@@ -659,11 +659,12 @@ class VlcAudioPlayer internal constructor(
         }
     }
 
+    private val cleanedUp = java.util.concurrent.atomic.AtomicBoolean(false)
+
     override fun cleanUp() {
-        scope.launch {
-            saveSettings()
-            backend.release()
-        }
+        if (!cleanedUp.compareAndSet(false, true)) return
+        runCatching { saveSettings() }
+        runCatching { backend.release() }
         scope.cancel()
     }
 

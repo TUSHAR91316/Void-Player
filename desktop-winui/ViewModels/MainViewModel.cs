@@ -92,6 +92,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public partial float[] SpectrumBands { get; set; } = new float[SpectrumAnalyzer.BandCount];
 
     private ProcessLoopbackCapture? _visualizerCapture;
+    private Action<float[]>? _visualizerBandsHandler;
 
     partial void OnVisualizerModeChanged(string value)
     {
@@ -106,10 +107,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (_visualizerCapture == null)
             {
                 _visualizerCapture = new ProcessLoopbackCapture();
-                _visualizerCapture.BandsUpdated += bands =>
+                _visualizerBandsHandler = bands =>
                 {
                     _dispatcherQueue?.TryEnqueue(() => SpectrumBands = bands);
                 };
+                _visualizerCapture.BandsUpdated += _visualizerBandsHandler;
             }
             _visualizerCapture.Start();
         }
@@ -174,6 +176,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         CurrentSort = settings.PreferredSortOrder;
         OnlineLyricsEnabled = settings.OnlineLyricsEnabled;
         IsSmartFlowActive = settings.IsSmartFlowEnabled;
+        VisualizerMode = settings.VisualizerMode;
         ApplyTheme(settings.UiTheme, persist: false);
 
         Library.Songs.CollectionChanged += (_, _) =>
@@ -225,6 +228,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 or nameof(Player.EqualizerPreset)
                 or nameof(Player.EqualizerBands))
             {
+                if (e.PropertyName == nameof(Player.IsPlaying))
+                {
+                    UpdateVisualizerCaptureState();
+                }
                 SaveSettings();
             }
         };
@@ -463,7 +470,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public void RefreshAiHub()
     {
-        _aiHubRefreshCts?.Cancel();
+        var prevCts = _aiHubRefreshCts;
+        prevCts?.Cancel();
+        prevCts?.Dispose();
         var cts = new System.Threading.CancellationTokenSource();
         _aiHubRefreshCts = cts;
         // Snapshot on the UI thread: the library collection must not be enumerated while it changes.
@@ -659,12 +668,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             UiTheme = UiTheme,
             IsSmartFlowEnabled = IsSmartFlowActive,
             EqualizerPreset = Player.EqualizerPreset,
-            EqualizerBands = Player.EqualizerBands,
-            CustomEqPresets = Player.CustomEqPresets,
+            EqualizerBands = Player.EqualizerBands.ToArray(),
+            CustomEqPresets = Player.CustomEqPresets.ToDictionary(k => k.Key, v => v.Value.ToArray()),
             PreferredSortOrder = CurrentSort,
             DefaultSleepTimerMinutes = IsSleepTimerActive ? SleepTimerMinutesRemaining : 0,
             OnlineLyricsEnabled = OnlineLyricsEnabled,
-            ListeningStats = Player.ListeningStats,
+            ListeningStats = Player.ListeningStats.ToDictionary(k => k.Key, v => v.Value),
             LastQueueIds = Player.Queue.Select(song => song.Id).ToList(),
             LastCurrentSongId = Player.CurrentSong?.Id,
             LastPositionMs = (long)Math.Max(0, Player.CurrentPosition.TotalMilliseconds)
@@ -703,8 +712,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        if (_visualizerCapture != null && _visualizerBandsHandler != null)
+        {
+            _visualizerCapture.BandsUpdated -= _visualizerBandsHandler;
+            _visualizerBandsHandler = null;
+        }
         _visualizerCapture?.Dispose();
         _visualizerCapture = null;
+        _aiHubRefreshCts?.Cancel();
+        _aiHubRefreshCts?.Dispose();
+        _aiHubRefreshCts = null;
         Library.Flush();
         SaveSettingsImmediate();
         _sleepTimer?.Dispose();

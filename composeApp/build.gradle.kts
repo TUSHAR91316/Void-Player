@@ -84,7 +84,7 @@ compose.desktop {
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.AppImage
             )
             packageName = "void-player"
-            packageVersion = "2.7.0"
+            packageVersion = "2.7.1"
             description = "Void Player - Hi-Fi Audio Experience"
             vendor = "Byte-Labs"
             linux {

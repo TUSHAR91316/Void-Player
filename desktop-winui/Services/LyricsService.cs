@@ -21,7 +21,7 @@ public static class LyricsService
         if (song.Duration > TimeSpan.Zero)
             query += $"&duration={Math.Round(song.Duration.TotalSeconds, MidpointRounding.AwayFromZero).ToString(CultureInfo.InvariantCulture)}";
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://lrclib.net/api/get?{query}");
-        request.Headers.UserAgent.ParseAdd("VoidPlayer/2.5.0 (desktop)");
+        request.Headers.UserAgent.ParseAdd("VoidPlayer/2.7.1 (desktop)");
         using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode) return null;
         if (response.Content.Headers.ContentLength > MaxResponseBytes) return null;

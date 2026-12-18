@@ -9,13 +9,23 @@ import javax.swing.filechooser.FileNameExtensionFilter
 
 internal object LinuxFilePickers {
 
+    private sealed interface DialogResult {
+        data class Selected(val path: String) : DialogResult
+        data object Cancelled : DialogResult
+        data object Unavailable : DialogResult
+    }
+
     fun pickFolder(initialDir: File = XdgPaths.musicDir): File? {
         // Prefer GTK/portal native directory dialog via zenity when available on Linux/Flatpak.
-        runCommandDialog(listOf("zenity", "--file-selection", "--directory", "--title=Select Music Folder"))
-            ?.let { path ->
-                val f = File(path)
+        when (val res = runCommandDialog(listOf("zenity", "--file-selection", "--directory", "--title=Select Music Folder"))) {
+            is DialogResult.Selected -> {
+                val f = File(res.path)
                 if (f.exists() && f.isDirectory) return f
+                return null
             }
+            DialogResult.Cancelled -> return null
+            DialogResult.Unavailable -> Unit
+        }
 
         var chosen: File? = null
         val action = Runnable {
@@ -33,11 +43,15 @@ internal object LinuxFilePickers {
 
     fun pickOpenFile(title: String, extensions: List<String>): File? {
         val filterArg = "--file-filter=${extensions.joinToString(" ") { "*.$it" }}"
-        runCommandDialog(listOf("zenity", "--file-selection", "--title=$title", filterArg))
-            ?.let { path ->
-                val f = File(path)
+        when (val res = runCommandDialog(listOf("zenity", "--file-selection", "--title=$title", filterArg))) {
+            is DialogResult.Selected -> {
+                val f = File(res.path)
                 if (f.exists() && f.isFile) return f
+                return null
             }
+            DialogResult.Cancelled -> return null
+            DialogResult.Unavailable -> Unit
+        }
 
         var chosen: File? = null
         val action = Runnable {
@@ -54,8 +68,11 @@ internal object LinuxFilePickers {
     }
 
     fun pickSaveFile(title: String, defaultName: String): File? {
-        runCommandDialog(listOf("zenity", "--file-selection", "--save", "--confirm-overwrite", "--title=$title", "--filename=$defaultName"))
-            ?.let { path -> return File(path) }
+        when (val res = runCommandDialog(listOf("zenity", "--file-selection", "--save", "--confirm-overwrite", "--title=$title", "--filename=$defaultName"))) {
+            is DialogResult.Selected -> return File(res.path)
+            DialogResult.Cancelled -> return null
+            DialogResult.Unavailable -> Unit
+        }
 
         var chosen: File? = null
         val action = Runnable {
@@ -71,14 +88,21 @@ internal object LinuxFilePickers {
         return chosen
     }
 
-    private fun runCommandDialog(command: List<String>): String? {
+    private fun runCommandDialog(command: List<String>): DialogResult {
         return try {
-            val process = ProcessBuilder(command).redirectErrorStream(false).start()
+            val process = ProcessBuilder(command)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
             val output = process.inputStream.bufferedReader().readText().trim()
             val code = process.waitFor()
-            if (code == 0 && output.isNotBlank()) output.lineSequence().firstOrNull() else null
+            if (code == 0 && output.isNotBlank()) {
+                val first = output.lineSequence().firstOrNull()
+                if (first != null) DialogResult.Selected(first) else DialogResult.Cancelled
+            } else {
+                DialogResult.Cancelled
+            }
         } catch (_: Throwable) {
-            null
+            DialogResult.Unavailable
         }
     }
 }

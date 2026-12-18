@@ -116,6 +116,9 @@ public static class PlayerSettingsStore
     {
         lock (FileLock)
         {
+            _pendingSettings = null;
+            _debounceTimer?.Dispose();
+            _debounceTimer = null;
             try
             {
                 string? directory = Path.GetDirectoryName(SettingsPath);

@@ -65,7 +65,8 @@ public sealed class SpectrumAnalyzer
         int count = Math.Min(monoSamples.Length, FftSize);
         for (int i = 0; i < count; i++)
         {
-            _real[i] = monoSamples[i] * _hannWindow[i];
+            float sample = monoSamples[i];
+            _real[i] = float.IsFinite(sample) ? sample * _hannWindow[i] : 0f;
             _imag[i] = 0f;
         }
         for (int i = count; i < FftSize; i++)
@@ -84,7 +85,7 @@ public sealed class SpectrumAnalyzer
             _magnitudes[k] = MathF.Sqrt(re * re + im * im) * scale;
         }
 
-        float dt = Math.Clamp(dtSeconds, 0.001f, 0.5f);
+        float dt = float.IsFinite(dtSeconds) ? Math.Clamp(dtSeconds, 0.001f, 0.5f) : 1f / 30f;
         float decayFactor = MathF.Exp(-dt / DecayTauSec);
 
         for (int b = 0; b < BandCount; b++)

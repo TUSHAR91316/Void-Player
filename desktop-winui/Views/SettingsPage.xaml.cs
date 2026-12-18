@@ -35,6 +35,7 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
         {
             ViewModel = vm;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ViewModel)));
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             ViewModel.UpdateMemoryStats();
             ApplySpeedButtonState(ViewModel.Player.PlaybackRate);
@@ -222,8 +223,11 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
         ViewModel?.SaveSettings();
     }
 
+    private bool _suppressEqualizerChange;
+
     private void OnEqualizerSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
+        if (_suppressEqualizerChange) return;
         if (Eq60Slider == null || Eq230Slider == null || Eq910Slider == null || Eq36kSlider == null || Eq14kSlider == null) return;
         var bands = new[] { Eq60Slider.Value, Eq230Slider.Value, Eq910Slider.Value, Eq36kSlider.Value, Eq14kSlider.Value };
         ViewModel?.Player.SetEqualizerBands(bands, "Custom");
@@ -234,11 +238,19 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
     private void ApplyEqualizerSliders(IReadOnlyList<double> bands)
     {
         if (bands.Count != 5) return;
-        Eq60Slider.Value = bands[0];
-        Eq230Slider.Value = bands[1];
-        Eq910Slider.Value = bands[2];
-        Eq36kSlider.Value = bands[3];
-        Eq14kSlider.Value = bands[4];
+        _suppressEqualizerChange = true;
+        try
+        {
+            Eq60Slider.Value = bands[0];
+            Eq230Slider.Value = bands[1];
+            Eq910Slider.Value = bands[2];
+            Eq36kSlider.Value = bands[3];
+            Eq14kSlider.Value = bands[4];
+        }
+        finally
+        {
+            _suppressEqualizerChange = false;
+        }
     }
 
     private void ApplyEqualizerPresetButtonState(string preset)
@@ -431,8 +443,23 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
 
     private static string ReadLocalCrashLog()
     {
-        string path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VoidPlayer", "logs", "crash.log");
-        return System.IO.File.Exists(path) ? System.IO.File.ReadAllText(path) : "No crash log has been recorded.";
+        try
+        {
+            string path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VoidPlayer", "logs", "crash.log");
+            if (!System.IO.File.Exists(path)) return "No crash log has been recorded.";
+            using var stream = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite);
+            const long maxBytes = 64 * 1024;
+            if (stream.Length > maxBytes)
+            {
+                stream.Seek(-maxBytes, System.IO.SeekOrigin.End);
+            }
+            using var reader = new System.IO.StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex)
+        {
+            return $"Unable to read crash log: {ex.Message}";
+        }
     }
 
     private async void OnViewCrashLogClick(object sender, RoutedEventArgs e)
