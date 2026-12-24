@@ -911,7 +911,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     private fun startPlaybackService() {
         try {
             val intent = Intent(context, PlaybackService::class.java)
-            context.startService(intent)
+            androidx.core.content.ContextCompat.startForegroundService(context, intent)
         } catch (e: Throwable) {
             e.printStackTrace()
         }

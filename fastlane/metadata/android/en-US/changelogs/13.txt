@@ -1,0 +1,2 @@
+- Fixed background audio cutting out on Android 17 by registering the MediaLibrarySession on PlaybackService and starting it as a foreground service.
+- Restored system media notification and Quick Settings Active Apps controls during in-app playback.

@@ -23,8 +23,8 @@ android {
         applicationId = appId
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "2.7.1"
+        versionCode = 13
+        versionName = "2.7.2"
 
         manifestPlaceholders["VOID_DISTRIBUTION"] = distribution
         buildConfigField("String", "DISTRIBUTION", "\"$distribution\"")
@@ -104,7 +104,7 @@ android {
 androidComponents {
     onVariants { variant ->
         val buildTypeName = variant.buildType ?: "release"
-        val versionName = android.defaultConfig.versionName ?: "2.7.1-pre"
+        val versionName = android.defaultConfig.versionName ?: "2.7.2-pre"
         variant.outputs.forEach { output ->
             if (output is com.android.build.api.variant.impl.VariantOutputImpl) {
                 output.outputFileName.set("VoidPlayer-${versionName}-${buildTypeName}.apk")

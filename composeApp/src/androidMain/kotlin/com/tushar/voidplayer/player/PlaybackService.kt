@@ -47,9 +47,11 @@ class PlaybackService : MediaLibraryService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
-        librarySession = MediaLibrarySession.Builder(this, player, callback)
+        val session = MediaLibrarySession.Builder(this, player, callback)
             .setSessionActivity(pendingIntent)
             .build()
+        librarySession = session
+        addSession(session)
 
         playerListener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -110,8 +112,13 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        super.onStartCommand(intent, flags, startId)
-        return START_STICKY
+        val result = super.onStartCommand(intent, flags, startId)
+        val session = librarySession
+        val player = runCatching { VoidPlayerApp.instance.player.exoPlayer }.getOrNull()
+        if (session != null && player != null && (player.isPlaying || player.playWhenReady)) {
+            onUpdateNotification(session, true)
+        }
+        return result
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -130,7 +137,10 @@ class PlaybackService : MediaLibraryService() {
             runCatching { VoidPlayerApp.instance.player.exoPlayer.removeListener(listener) }
         }
         playerListener = null
-        librarySession?.release()
+        librarySession?.let { session ->
+            runCatching { removeSession(session) }
+            session.release()
+        }
         librarySession = null
         // The ExoPlayer itself stays owned by the Application, not by this service.
         super.onDestroy()
