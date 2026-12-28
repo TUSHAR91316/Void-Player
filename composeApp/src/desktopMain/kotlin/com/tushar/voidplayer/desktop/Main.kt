@@ -12,8 +12,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.tushar.voidplayer.App
 import com.tushar.voidplayer.M3uImportData
-import com.tushar.voidplayer.PlatformApp
 import com.tushar.voidplayer.data.JaudioTaggerCodec
 import com.tushar.voidplayer.data.LibraryStore
 import com.tushar.voidplayer.model.Song
@@ -32,7 +32,7 @@ import java.io.StringWriter
 fun main(args: Array<String>) {
     configureHiDpiScale()
     installCrashLogger()
-    LrclibApi.appVersion = "2.7.0"
+    LrclibApi.appVersion = DesktopBuildInfo.version
 
     val repository = LinuxSongRepository()
     VoidTheme.mode = VoidThemeMode.fromKey(repository.uiTheme())
@@ -73,18 +73,44 @@ fun main(args: Array<String>) {
         val libraryPermissionGranted = remember { mutableStateOf(true) }
         val importedM3u = remember { mutableStateOf<M3uImportData?>(null) }
         val ioScope = remember { CoroutineScope(Dispatchers.IO) }
-        val watcher = remember { LinuxFolderWatcher() }
+        val listenTogether = remember {
+            val db = DesktopSqliteStore(XdgPaths.databaseFile)
+            // Reading the file is slow, so the result is kept until the file changes.
+            fun contentKey(songId: Long, path: String): String? = db.getContentKey(songId)
+                ?: File(path).takeIf { it.isFile }
+                    ?.let { com.tushar.voidplayer.sync.crypto.SyncCrypto.computeContentKey(it) }
+                    ?.also { db.setContentKey(songId, it) }
+            com.tushar.voidplayer.sync.session.ListenTogetherManager(
+                player = player,
+                deviceNameDefault = runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrDefault("Linux Desktop"),
+                platformName = "linux",
+                appVersion = DesktopBuildInfo.version,
+                syncDataDir = File(XdgPaths.dataDir, "sync"),
+                getContentKey = { song -> contentKey(song.id, song.uri) },
+                findLocalTrack = { entry ->
+                    db.findSongUriByContentKey(entry.contentKey)?.takeIf { File(it).isFile }
+                        ?: db.findSongsByTitle(entry.title).firstOrNull { (id, path) -> contentKey(id, path) == entry.contentKey }?.second
+                }
+            )
+        }
+
+        // Runs at startup and again when the user picks another folder.
+        DisposableEffect(pickedFolderUri.value) {
+            fun rescan() = ioScope.launch {
+                if (repository.rescanAll()) libraryStore.ensureLoaded(pickedFolderUri.value, true, force = true)
+            }
+            val folders = (repository.monitoredFolders() + listOfNotNull(pickedFolderUri.value))
+                .ifEmpty { listOf(XdgPaths.musicDir.absolutePath) }.distinct()
+            val watcher = LinuxFolderWatcher()
+            watcher.start(folders) { rescan() }
+            rescan() // Finds what changed while nothing was watching.
+            onDispose { watcher.close() }
+        }
 
         DisposableEffect(Unit) {
-            watcher.start(listOf(XdgPaths.musicDir.absolutePath)) {
-                ioScope.launch {
-                    repository.rescanAll()
-                    libraryStore.ensureLoaded(pickedFolderUri.value, true, force = true)
-                }
-            }
             onDispose {
-                watcher.close()
                 ioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+                listenTogether.close()
                 mpris.stop()
                 player.cleanUp()
             }
@@ -126,9 +152,10 @@ fun main(args: Array<String>) {
                 }
             }
 
-            PlatformApp(
+            App(
                 repository = repository,
                 player = player,
+                listenTogether = listenTogether,
                 pickedFolderUri = pickedFolderUri,
                 statusMessage = "",
                 libraryPermissionGranted = libraryPermissionGranted,

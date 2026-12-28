@@ -2,6 +2,32 @@
 
 Notable changes to Void Player are recorded here. This file covers source changes; an entry does not imply that a release has been published.
 
+## [2.8.0] — 2026-12-28
+
+### Added
+
+- Listen Together: play the same song at the same time on Android, Windows and Linux devices in the same Wi-Fi. Start a session on one device, join from the other, and check that both show the same 6-digit number. Songs are sent directly between the devices, encrypted, and removed when the session ends unless you choose to keep them.
+
+### Fixed
+
+- Android: favorites, playlists and listening stats stay with the right song when Android changes song IDs after a rescan (#8).
+- Android: a failed tag edit no longer damages the song file.
+- Android: playback recovers after a song that cannot be played.
+- Android: rescans of large libraries no longer read the tags of every song again.
+- Windows: closing the app while it is still starting no longer saves an empty library.
+- Windows: songs on an unplugged or unreachable drive stay in the library after a scan.
+- Windows: listening stats no longer go back to older numbers at startup.
+- Windows: a message now appears when the library cannot be saved.
+- Linux: fixed a crash at startup.
+- Linux: "Play next" no longer makes the queue repeat songs.
+- Linux: rescans read only changed files, watch every chosen folder, and also run at startup.
+- Linux: theme, equalizer and lyrics settings no longer reset at random.
+- Linux: the app no longer always reports that an update is available.
+
+### Removed
+
+- The old Flutter app (`legacy_flutter`), which was no longer used.
+
 ## [2.6.0] — 2026-12-08
 
 ### Added

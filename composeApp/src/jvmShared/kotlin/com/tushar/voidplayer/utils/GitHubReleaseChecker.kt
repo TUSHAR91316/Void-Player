@@ -71,7 +71,8 @@ object GitHubReleaseChecker {
                 val isNewer = isVersionNewer(cleanRemoteVersion, currentVersion)
 
                 return@withContext UpdateInfo(
-                    isUpdateAvailable = isNewer,
+                    // A release can hold files for other platforms only.
+                    isUpdateAvailable = isNewer && assetUrl != null,
                     latestVersion = cleanRemoteVersion.ifBlank { currentVersion },
                     currentVersion = currentVersion,
                     releaseNotes = body,

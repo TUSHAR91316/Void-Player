@@ -38,7 +38,7 @@ public sealed record StoredLibrarySnapshot(
 
 /// <summary>
 /// Storage v2 SQLite backend for Void Player Windows using <see cref="Microsoft.Data.Sqlite"/>.
-/// Keeps zero WinUI UI dependencies so full CRUD, FTS5 search, and v2.4 JSON migration run under xUnit.
+/// Keeps zero WinUI UI dependencies so full CRUD and v2.4 JSON migration run under xUnit.
 /// </summary>
 public sealed class SqliteLibraryStore : IDisposable
 {
@@ -89,15 +89,10 @@ public sealed class SqliteLibraryStore : IDisposable
                     rg_track REAL,
                     rg_album REAL,
                     is_favorite INTEGER NOT NULL,
-                    codec_json TEXT NOT NULL
+                    codec_json TEXT NOT NULL,
+                    content_key TEXT NOT NULL DEFAULT ''
                 );
-                CREATE VIRTUAL TABLE IF NOT EXISTS songs_fts USING fts5(
-                    id UNINDEXED,
-                    title,
-                    artist,
-                    album,
-                    genre
-                );
+                DROP TABLE IF EXISTS songs_fts;
                 CREATE TABLE IF NOT EXISTS listening_stats (
                     song_id TEXT PRIMARY KEY,
                     plays INTEGER NOT NULL,
@@ -112,6 +107,54 @@ public sealed class SqliteLibraryStore : IDisposable
                 );
                 """;
             cmd.ExecuteNonQuery();
+
+            try
+            {
+                using var alter = _persistentConnection.CreateCommand();
+                alter.CommandText = "ALTER TABLE songs ADD COLUMN content_key TEXT NOT NULL DEFAULT '';";
+                alter.ExecuteNonQuery();
+            }
+            catch (SqliteException) { }
+
+            using var idxCmd = _persistentConnection.CreateCommand();
+            idxCmd.CommandText = "CREATE INDEX IF NOT EXISTS idx_songs_content_key ON songs(content_key);";
+            idxCmd.ExecuteNonQuery();
+        }
+    }
+
+    public string? GetContentKey(string songId)
+    {
+        lock (_gate)
+        {
+            using var cmd = _persistentConnection.CreateCommand();
+            cmd.CommandText = "SELECT content_key FROM songs WHERE id = $id LIMIT 1;";
+            cmd.Parameters.AddWithValue("$id", songId);
+            string? val = cmd.ExecuteScalar()?.ToString();
+            return string.IsNullOrWhiteSpace(val) ? null : val;
+        }
+    }
+
+    public void SetContentKey(string songId, string contentKey)
+    {
+        lock (_gate)
+        {
+            using var cmd = _persistentConnection.CreateCommand();
+            cmd.CommandText = "UPDATE songs SET content_key = $ck WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$ck", contentKey);
+            cmd.Parameters.AddWithValue("$id", songId);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public string? FindFilePathByContentKey(string contentKey)
+    {
+        if (string.IsNullOrWhiteSpace(contentKey)) return null;
+        lock (_gate)
+        {
+            using var cmd = _persistentConnection.CreateCommand();
+            cmd.CommandText = "SELECT file_path FROM songs WHERE content_key = $ck LIMIT 1;";
+            cmd.Parameters.AddWithValue("$ck", contentKey);
+            return cmd.ExecuteScalar()?.ToString();
         }
     }
 
@@ -261,52 +304,6 @@ public sealed class SqliteLibraryStore : IDisposable
         }
     }
 
-    public List<string> SearchSongIds(string query)
-    {
-        if (string.IsNullOrWhiteSpace(query)) return [];
-        var tokens = query.Trim()
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Select(SanitizeFtsToken)
-            .Where(t => t.Length > 0)
-            .Select(t => $"\"{t}\"*")
-            .ToArray();
-        if (tokens.Length == 0) return [];
-        string ftsQuery = string.Join(" ", tokens);
-
-        lock (_gate)
-        {
-            var ids = new List<string>();
-            try
-            {
-                using var cmd = _persistentConnection.CreateCommand();
-                cmd.CommandText = "SELECT id FROM songs_fts WHERE songs_fts MATCH $q LIMIT 250;";
-                cmd.Parameters.AddWithValue("$q", ftsQuery);
-                using var reader = cmd.ExecuteReader();
-                while (reader.Read()) ids.Add(reader.GetString(0));
-            }
-            catch (SqliteException)
-            {
-                return [];
-            }
-            return ids;
-        }
-    }
-
-    private static string SanitizeFtsToken(string token)
-    {
-        Span<char> buffer = stackalloc char[Math.Min(token.Length, 128)];
-        int len = 0;
-        foreach (char c in token)
-        {
-            if (len >= buffer.Length) break;
-            if (char.IsLetterOrDigit(c) || c == '_' || c == '-')
-            {
-                buffer[len++] = c;
-            }
-        }
-        return new string(buffer[..len]);
-    }
-
     public void SaveListeningStats(IReadOnlyDictionary<string, SmlV2.ListeningStats> stats)
     {
         lock (_gate)
@@ -346,7 +343,7 @@ public sealed class SqliteLibraryStore : IDisposable
         using (var del = _persistentConnection.CreateCommand())
         {
             del.Transaction = tx;
-            del.CommandText = "DELETE FROM monitored_folders; DELETE FROM songs; DELETE FROM songs_fts;";
+            del.CommandText = "DELETE FROM monitored_folders; DELETE FROM songs;";
             del.ExecuteNonQuery();
         }
 
@@ -363,7 +360,6 @@ public sealed class SqliteLibraryStore : IDisposable
         }
 
         using (var sCmd = _persistentConnection.CreateCommand())
-        using (var ftsCmd = _persistentConnection.CreateCommand())
         {
             sCmd.Transaction = tx;
             sCmd.CommandText = """
@@ -400,14 +396,6 @@ public sealed class SqliteLibraryStore : IDisposable
             var pFav = sCmd.Parameters.Add("$fav", SqliteType.Integer);
             var pCodec = sCmd.Parameters.Add("$codec", SqliteType.Text);
 
-            ftsCmd.Transaction = tx;
-            ftsCmd.CommandText = "INSERT INTO songs_fts (id, title, artist, album, genre) VALUES ($id, $title, $artist, $album, $genre);";
-            var fId = ftsCmd.Parameters.Add("$id", SqliteType.Text);
-            var fTitle = ftsCmd.Parameters.Add("$title", SqliteType.Text);
-            var fArtist = ftsCmd.Parameters.Add("$artist", SqliteType.Text);
-            var fAlbum = ftsCmd.Parameters.Add("$album", SqliteType.Text);
-            var fGenre = ftsCmd.Parameters.Add("$genre", SqliteType.Text);
-
             foreach (var s in songs)
             {
                 pId.Value = s.Id;
@@ -432,13 +420,6 @@ public sealed class SqliteLibraryStore : IDisposable
                 pFav.Value = s.IsFavorite ? 1 : 0;
                 pCodec.Value = s.CodecJson;
                 sCmd.ExecuteNonQuery();
-
-                fId.Value = s.Id;
-                fTitle.Value = s.Title;
-                fArtist.Value = s.Artist;
-                fAlbum.Value = s.Album;
-                fGenre.Value = s.Genre;
-                ftsCmd.ExecuteNonQuery();
             }
         }
     }

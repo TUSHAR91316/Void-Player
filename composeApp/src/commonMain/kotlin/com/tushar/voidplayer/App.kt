@@ -65,22 +65,28 @@ fun App(
     importedM3u: State<M3uImportData?> = mutableStateOf(null),
     onConsumeM3uImport: () -> Unit = {},
     libraryStore: LibraryStore? = null,
-    onPickCoverArt: ((ByteArray?) -> Unit) -> Unit = { it(null) }
+    onPickCoverArt: ((ByteArray?) -> Unit) -> Unit = { it(null) },
+    listenTogether: com.tushar.voidplayer.sync.session.ListenTogetherController =
+        com.tushar.voidplayer.sync.session.NoOpListenTogetherController
 ) {
-    PlatformApp(
-        repository = repository,
-        player = player,
-        pickedFolderUri = pickedFolderUri,
-        statusMessage = statusMessage,
-        libraryPermissionGranted = libraryPermissionGranted,
-        onPickFolder = onPickFolder,
-        onPickM3uImport = onPickM3uImport,
-        onExportM3uFile = onExportM3uFile,
-        importedM3u = importedM3u,
-        onConsumeM3uImport = onConsumeM3uImport,
-        libraryStore = libraryStore,
-        onPickCoverArt = onPickCoverArt
-    )
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.tushar.voidplayer.ui.components.LocalListenTogetherController provides listenTogether
+    ) {
+        PlatformApp(
+            repository = repository,
+            player = player,
+            pickedFolderUri = pickedFolderUri,
+            statusMessage = statusMessage,
+            libraryPermissionGranted = libraryPermissionGranted,
+            onPickFolder = onPickFolder,
+            onPickM3uImport = onPickM3uImport,
+            onExportM3uFile = onExportM3uFile,
+            importedM3u = importedM3u,
+            onConsumeM3uImport = onConsumeM3uImport,
+            libraryStore = libraryStore,
+            onPickCoverArt = onPickCoverArt
+        )
+    }
 }
 
 @Composable
@@ -258,6 +264,8 @@ fun MainContent(
     com.tushar.voidplayer.ui.PlatformBackHandler(enabled = canGoBack) {
         handleBack()
     }
+
+    com.tushar.voidplayer.ui.components.ListenTogetherPrompts(accentColor)
 
     // AI DJ Flow Toggle (owned and persisted by the player, which acts on it)
     val isAiDjFlowEnabled by player.isAiDjFlowEnabled.collectAsState()

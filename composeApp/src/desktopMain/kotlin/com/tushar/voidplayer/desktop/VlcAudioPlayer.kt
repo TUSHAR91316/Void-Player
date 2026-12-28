@@ -172,7 +172,7 @@ class VlcAudioPlayer internal constructor(
         Thread(r, "VoidPlayer-VLC").apply { isDaemon = true }
     }.asCoroutineDispatcher(),
     private val clockMs: () -> Long = { System.currentTimeMillis() }
-) : AudioPlayer {
+) : AudioPlayer, com.tushar.voidplayer.sync.schedule.SyncablePlayer {
 
     constructor() : this(
         backendFactory = { compressor -> VlcPlaybackBackend(compressor) }
@@ -238,6 +238,11 @@ class VlcAudioPlayer internal constructor(
     private var pendingResumeSongId: Long? = null
     private var pendingResumePositionMs: Long = 0L
     private var hasRestoredPlayback = false
+    /** The host's song while following a Listen Together session. */
+    @Volatile private var followedSongId: Long? = null
+    @Volatile private var followedRate = 1.0f
+    /** Last known position and the clock time it was true. */
+    @Volatile private var livePosition = 0L to 0L
     private val playHistory = ArrayDeque<Long>()
     private val listeningStats = mutableMapOf<Long, ListeningStats>()
 
@@ -247,6 +252,7 @@ class VlcAudioPlayer internal constructor(
         backend.setCallbacks(
             onTimeChanged = { newTime ->
                 val now = clockMs()
+                livePosition = newTime.coerceAtLeast(0L) to now
                 if (uiVisible && (now - lastPositionEmitMs >= 250L || newTime == 0L)) {
                     lastPositionEmitMs = now
                     _currentPosition.value = newTime.coerceAtLeast(0L)
@@ -289,22 +295,27 @@ class VlcAudioPlayer internal constructor(
 
     override fun playFromList(songs: List<Song>, startSong: Song) {
         scope.launch {
-            _currentQueue.value = songs.toList()
+            // playInternal finds the current song by ID, so a song may be in the queue only once.
+            _currentQueue.value = songs.distinctBy { it.id }
             playInternal(startSong, startPositionMs = 0L, autoPlay = true)
         }
     }
 
     override fun setPlaylist(songs: List<Song>) {
         scope.launch {
-            _currentQueue.value = songs.toList()
+            _currentQueue.value = songs.distinctBy { it.id }
             val cur = _currentSong.value
-            currentIndex = if (cur != null) songs.indexOfFirst { it.id == cur.id } else -1
+            currentIndex = if (cur != null) _currentQueue.value.indexOfFirst { it.id == cur.id } else -1
         }
     }
 
     override fun playNext(song: Song) {
         scope.launch {
+            if (_currentSong.value?.id == song.id) return@launch
             val queue = _currentQueue.value.toMutableList()
+            val existing = queue.indexOfFirst { it.id == song.id }
+            if (existing >= 0) queue.removeAt(existing)
+            if (existing in 0 until currentIndex) currentIndex--
             val insertIndex = if (currentIndex in queue.indices) currentIndex + 1 else 0
             queue.add(insertIndex.coerceIn(0, queue.size), song)
             _currentQueue.value = queue
@@ -314,6 +325,7 @@ class VlcAudioPlayer internal constructor(
 
     override fun addToQueue(song: Song) {
         scope.launch {
+            if (_currentQueue.value.any { it.id == song.id }) return@launch
             _currentQueue.value = _currentQueue.value + song
             saveSettings()
         }
@@ -367,7 +379,7 @@ class VlcAudioPlayer internal constructor(
             val savedId = pendingResumeSongId ?: return@launch
             val byId = songs.associateBy { it.id }
             val song = byId[savedId] ?: return@launch
-            val savedQueue = loadSavedQueueIds().mapNotNull { byId[it] }
+            val savedQueue = loadSavedQueueIds().distinct().mapNotNull { byId[it] }
             val queue = if (savedQueue.any { it.id == song.id }) savedQueue else songs
             _currentQueue.value = queue
             currentIndex = queue.indexOfFirst { it.id == song.id }
@@ -378,8 +390,10 @@ class VlcAudioPlayer internal constructor(
     }
 
     override fun pause() {
+        scheduledPlayJob?.cancel()
         scope.launch {
             backend.pause()
+            livePosition = (livePositionMs() ?: 0L) to clockMs()
             _isPlaying.value = false
             saveSettings()
         }
@@ -388,11 +402,9 @@ class VlcAudioPlayer internal constructor(
     override fun resume() {
         scope.launch {
             val song = _currentSong.value ?: return@launch
-            if (pendingResumeSongId == song.id && pendingResumePositionMs > 0L && _currentPosition.value == pendingResumePositionMs) {
-                val pos = pendingResumePositionMs
-                pendingResumeSongId = null
-                pendingResumePositionMs = 0L
-                playInternal(song, pos, autoPlay = true)
+            if (pendingResumeSongId == song.id) {
+                // The song was restored but not loaded into libVLC yet.
+                playInternal(song, _currentPosition.value, autoPlay = true)
             } else {
                 backend.resume()
                 _isPlaying.value = true
@@ -401,12 +413,14 @@ class VlcAudioPlayer internal constructor(
     }
 
     override fun next() {
+        if (followedSongId != null) return
         scope.launch {
             advanceTrack(endedNaturally = false)
         }
     }
 
     override fun previous() {
+        if (followedSongId != null) return
         scope.launch {
             val queue = _currentQueue.value
             if (queue.isEmpty()) return@launch
@@ -443,6 +457,7 @@ class VlcAudioPlayer internal constructor(
     override fun seekTo(position: Long) {
         val clamped = position.coerceAtLeast(0L)
         _currentPosition.value = clamped
+        livePosition = clamped to clockMs()
         scope.launch {
             backend.seekTo(clamped)
             saveSettings()
@@ -459,11 +474,72 @@ class VlcAudioPlayer internal constructor(
         seekTo(target)
     }
 
+    @Volatile private var syncRateNudge: Float = 1.0f
+    private var scheduledPlayJob: kotlinx.coroutines.Job? = null
+
     override fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.5f, 2.0f)
         _playbackSpeed.value = clamped
         scope.launch {
-            backend.setRate(clamped)
+            backend.setRate(effectiveRate())
+            saveSettings()
+        }
+    }
+
+    override fun playScheduled(song: Song, startAtLocalNanos: Long, positionMs: Long, rate: Float) {
+        scheduledPlayJob?.cancel()
+        followedRate = rate
+        followedSongId = song.id
+        _currentQueue.value = listOf(song)
+        _currentSong.value = song
+        _currentPosition.value = positionMs.coerceAtLeast(0L)
+        scheduledPlayJob = scope.launch {
+            currentIndex = 0
+            val delayMs = (startAtLocalNanos - System.nanoTime()) / 1_000_000L
+            if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
+            backend.playUri(song.uri, positionMs.coerceAtLeast(0L))
+            backend.setRate(effectiveRate())
+            livePosition = positionMs.coerceAtLeast(0L) to clockMs()
+            _isPlaying.value = true
+        }
+    }
+
+    override fun livePositionMs(): Long? {
+        if (_currentSong.value == null) return null
+        val (position, atMs) = livePosition
+        if (!_isPlaying.value) return position
+        // libVLC reports the time only every 250 ms or so, so fill in what has passed since.
+        val elapsedMs = (clockMs() - atMs).coerceIn(0L, 1_000L)
+        return position + (elapsedMs * effectiveRate()).toLong()
+    }
+
+    private fun effectiveRate(): Float {
+        val base = if (followedSongId != null) followedRate else _playbackSpeed.value
+        return (base * syncRateNudge).coerceIn(0.5f, 2.0f)
+    }
+
+    override fun setRateNudge(factor: Float) {
+        val nudge = factor.coerceIn(0.98f, 1.02f)
+        if (nudge == syncRateNudge) return
+        syncRateNudge = nudge
+        scope.launch { backend.setRate(effectiveRate()) }
+    }
+
+    override fun stopFollowing(queue: List<Song>, song: Song?, positionMs: Long) {
+        scheduledPlayJob?.cancel()
+        setRateNudge(1.0f)
+        scope.launch {
+            if (followedSongId == null) return@launch
+            backend.stop()
+            _isPlaying.value = false
+            _currentQueue.value = queue
+            _currentSong.value = song
+            currentIndex = queue.indexOfFirst { it.id == song?.id }
+            _currentPosition.value = positionMs
+            livePosition = positionMs to clockMs()
+            pendingResumeSongId = song?.id // resume() loads the file again.
+            followedSongId = null
+            backend.setRate(effectiveRate())
             saveSettings()
         }
     }
@@ -669,6 +745,7 @@ class VlcAudioPlayer internal constructor(
     }
 
     private fun playInternal(song: Song, startPositionMs: Long, autoPlay: Boolean) {
+        followedSongId = null
         val queue = _currentQueue.value
         val idx = queue.indexOfFirst { it.id == song.id }
         if (idx >= 0) {
@@ -679,6 +756,7 @@ class VlcAudioPlayer internal constructor(
         }
         _currentSong.value = song
         _currentPosition.value = startPositionMs.coerceAtLeast(0L)
+        livePosition = _currentPosition.value to clockMs()
         _error.value = null
         pendingResumeSongId = null
         pendingResumePositionMs = 0L
@@ -699,6 +777,10 @@ class VlcAudioPlayer internal constructor(
     }
 
     private fun handleTrackFinished() {
+        if (followedSongId != null) {
+            _isPlaying.value = false // The host decides what plays next.
+            return
+        }
         _currentSong.value?.let { finished ->
             val prev = listeningStats[finished.id] ?: ListeningStats()
             listeningStats[finished.id] = prev.copy(
@@ -794,7 +876,7 @@ class VlcAudioPlayer internal constructor(
     private fun loadSettings() {
         if (!settingsFile.exists()) return
         runCatching {
-            val json = JSONObject(settingsFile.readText())
+            val json = DesktopSettings.read(settingsFile)
             _isNormalizationEnabled.value = json.optBoolean("normalization", false)
             _playbackSpeed.value = json.optDouble("playbackSpeed", 1.0).toFloat().coerceIn(0.5f, 2.0f)
             _isShuffle.value = json.optBoolean("shuffle", false)
@@ -825,7 +907,7 @@ class VlcAudioPlayer internal constructor(
     private fun loadSavedQueueIds(): List<Long> {
         if (!settingsFile.exists()) return emptyList()
         return runCatching {
-            val json = JSONObject(settingsFile.readText())
+            val json = DesktopSettings.read(settingsFile)
             val arr = json.optJSONArray("lastQueueIds") ?: return emptyList()
             (0 until arr.length()).map { arr.getLong(it) }
         }.getOrDefault(emptyList())
@@ -833,28 +915,25 @@ class VlcAudioPlayer internal constructor(
 
     private fun saveSettings() {
         runCatching {
-            settingsFile.parentFile?.mkdirs()
-            val obj = if (settingsFile.exists()) {
-                runCatching { JSONObject(settingsFile.readText()) }.getOrElse { JSONObject() }
-            } else {
-                JSONObject()
+            DesktopSettings.update(settingsFile) { obj ->
+                obj.put("normalization", _isNormalizationEnabled.value)
+                obj.put("playbackSpeed", _playbackSpeed.value.toDouble())
+                obj.put("shuffle", _isShuffle.value)
+                obj.put("repeatMode", _repeatMode.value.ordinal)
+                obj.put("bassBoostStrength", _bassBoostStrength.value)
+                obj.put("eqPreset", _currentEqPreset.value)
+                obj.put("aiDjFlow", _isAiDjFlowEnabled.value)
+                obj.put("replayGainMode", _replayGainMode.value.storageKey)
+                obj.put("autoVibeEq", _isAutoVibeEqEnabled.value)
+                obj.put("volume", userVolume.toDouble())
+                obj.put("eqBands", JSONArray(_equalizerBands.value.map { it.level }))
+                obj.put("customEqPresets", exportCustomEqPresets())
+                if (followedSongId == null) {
+                    _currentSong.value?.let { obj.put("lastSongId", it.id) }
+                    obj.put("lastPositionMs", _currentPosition.value)
+                    obj.put("lastQueueIds", JSONArray(_currentQueue.value.map { it.id }))
+                }
             }
-            obj.put("normalization", _isNormalizationEnabled.value)
-            obj.put("playbackSpeed", _playbackSpeed.value.toDouble())
-            obj.put("shuffle", _isShuffle.value)
-            obj.put("repeatMode", _repeatMode.value.ordinal)
-            obj.put("bassBoostStrength", _bassBoostStrength.value)
-            obj.put("eqPreset", _currentEqPreset.value)
-            obj.put("aiDjFlow", _isAiDjFlowEnabled.value)
-            obj.put("replayGainMode", _replayGainMode.value.storageKey)
-            obj.put("autoVibeEq", _isAutoVibeEqEnabled.value)
-            obj.put("volume", userVolume.toDouble())
-            obj.put("eqBands", JSONArray(_equalizerBands.value.map { it.level }))
-            obj.put("customEqPresets", exportCustomEqPresets())
-            _currentSong.value?.let { obj.put("lastSongId", it.id) }
-            obj.put("lastPositionMs", _currentPosition.value)
-            obj.put("lastQueueIds", JSONArray(_currentQueue.value.map { it.id }))
-            settingsFile.writeText(obj.toString(2))
         }
     }
 

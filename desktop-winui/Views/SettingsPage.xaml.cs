@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.Storage.Pickers;
+using VoidPlayer.WinUI.Services.Sync;
 using VoidPlayer.WinUI.ViewModels;
 
 namespace VoidPlayer.WinUI.Views;
@@ -46,7 +47,58 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
             ApplyEqualizerSliders(ViewModel.Player.EqualizerBands);
             ApplyEqualizerPresetButtonState(ViewModel.Player.EqualizerPreset);
             RefreshCustomEqPresetButtons();
+            ViewModel.ListenTogether.Changed -= OnSyncChanged;
+            ViewModel.ListenTogether.Changed += OnSyncChanged;
+            SyncDelaySlider.Value = ViewModel.ListenTogether.OutputDelayMs;
+            RefreshSync();
         }
+    }
+
+    private void OnSyncChanged() => DispatcherQueue.TryEnqueue(RefreshSync);
+
+    private void RefreshSync()
+    {
+        if (ViewModel?.ListenTogether is not { } sync) return;
+        string? devices = sync.Devices.Count > 0 ? "Connected: " + string.Join(", ", sync.Devices) : sync.Status;
+        SyncStatusText.Text = sync.Role == SyncRole.Host
+            ? $"Enter this address on the other device: {sync.HostAddress}\n{devices}"
+            : sync.Status ?? "";
+        static Visibility When(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
+        SyncStatusText.Visibility = When(SyncStatusText.Text.Length > 0);
+        SyncOffPanel.Visibility = When(sync.Role == SyncRole.Off);
+        SyncDelaySlider.Visibility = When(sync.Role == SyncRole.Listener);
+        SyncStopButton.Visibility = When(sync.Role != SyncRole.Off);
+        SyncStopButton.Content = sync.Role == SyncRole.Host ? "Stop session" : "Leave";
+    }
+
+    private void OnSyncStartClick(object sender, RoutedEventArgs e)
+    {
+        try { ViewModel?.ListenTogether.StartHost(); }
+        catch (Exception ex)
+        {
+            SyncStatusText.Text = $"Could not start: {ex.Message}";
+            SyncStatusText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void OnSyncJoinClick(object sender, RoutedEventArgs e)
+    {
+        string[] parts = SyncAddressBox.Text.Trim().Split(':');
+        int port = SyncProtocolConstants.DefaultPortStart;
+        if (parts[0].Length == 0 || parts.Length > 2 || (parts.Length == 2 && !(int.TryParse(parts[1], out port) && port is > 0 and < 65536)))
+        {
+            SyncStatusText.Text = "Enter the address that the host shows, like 192.168.1.5:47100";
+            SyncStatusText.Visibility = Visibility.Visible;
+            return;
+        }
+        ViewModel?.ListenTogether.Join(parts[0], port);
+    }
+
+    private void OnSyncStopClick(object sender, RoutedEventArgs e) => ViewModel?.ListenTogether.Stop();
+
+    private void OnSyncDelayChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (ViewModel != null) ViewModel.ListenTogether.OutputDelayMs = (int)e.NewValue;
     }
 
     private bool _suppressThemeSelection;
@@ -158,6 +210,7 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
         if (ViewModel != null)
         {
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            ViewModel.ListenTogether.Changed -= OnSyncChanged;
         }
     }
 

@@ -92,7 +92,13 @@ fun NowPlayingScreen(
     var isFavorite by remember(song.id, song.isFavorite) { mutableStateOf(song.isFavorite) }
     var showCodecModal by remember { mutableStateOf(false) }
     var showTagEditor by remember { mutableStateOf(false) }
+    var showListenTogether by remember { mutableStateOf(false) }
     var tagSaveMessage by remember { mutableStateOf<String?>(null) }
+    val listenTogether = LocalListenTogetherController.current
+    val syncRole by listenTogether.role.collectAsState()
+    val syncDevices by listenTogether.connectedDevices.collectAsState()
+    val syncStatus by listenTogether.syncStatusText.collectAsState()
+    val syncHostName by listenTogether.hostName.collectAsState()
     val scope = rememberCoroutineScope()
 
     // 0 = Player/Artwork, 1 = Lyrics, 2 = Live Queue, 3 = Speed/Timer
@@ -181,6 +187,17 @@ fun NowPlayingScreen(
                 }
 
                 IconButton(
+                    onClick = { showListenTogether = true },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Share,
+                        contentDescription = "Listen Together",
+                        tint = if (syncRole != com.tushar.voidplayer.sync.session.SyncRole.OFF) accentColor else PrimaryText
+                    )
+                }
+
+                IconButton(
                     onClick = onOpenSettings,
                     modifier = Modifier.size(40.dp)
                 ) {
@@ -190,6 +207,36 @@ fun NowPlayingScreen(
                         tint = PrimaryText
                     )
                 }
+            }
+
+            if (syncRole != com.tushar.voidplayer.sync.session.SyncRole.OFF) {
+                Surface(
+                    onClick = { showListenTogether = true },
+                    color = accentColor.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                ) {
+                    Text(
+                        text = when (syncRole) {
+                            com.tushar.voidplayer.sync.session.SyncRole.HOST ->
+                                "Listen Together · ${syncDevices.size + 1} device(s)"
+                            com.tushar.voidplayer.sync.session.SyncRole.LISTENER ->
+                                "Following ${syncHostName ?: "Host"} · ${syncStatus ?: "Syncing"}"
+                            else -> ""
+                        },
+                        color = accentColor,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            if (showListenTogether) {
+                ListenTogetherDialog(
+                    controller = listenTogether,
+                    accentColor = accentColor,
+                    onDismiss = { showListenTogether = false }
+                )
             }
 
             Spacer(modifier = Modifier.height(12.dp))

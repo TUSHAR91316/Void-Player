@@ -118,6 +118,9 @@ fun AudioSettingsScreen(
     var editingEqPresetId by remember { mutableStateOf<String?>(null) }
     var eqJson by remember { mutableStateOf("") }
     var eqImportMode by remember { mutableStateOf(false) }
+    var showListenTogether by remember { mutableStateOf(false) }
+    val listenTogether = LocalListenTogetherController.current
+    val syncRole by listenTogether.role.collectAsState()
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(repository) {
@@ -217,6 +220,45 @@ fun AudioSettingsScreen(
                     }
                 }
             )
+
+            SettingsCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Listen Together", color = PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            when (syncRole) {
+                                com.tushar.voidplayer.sync.session.SyncRole.OFF ->
+                                    "Play the same track in sync over local Wi-Fi"
+                                com.tushar.voidplayer.sync.session.SyncRole.HOST ->
+                                    "Hosting session on local Wi-Fi"
+                                com.tushar.voidplayer.sync.session.SyncRole.LISTENER ->
+                                    "Following host session"
+                            },
+                            color = SecondaryText,
+                            fontSize = 12.sp
+                        )
+                    }
+                    TextButton(onClick = { showListenTogether = true }) {
+                        Text(
+                            if (syncRole == com.tushar.voidplayer.sync.session.SyncRole.OFF) "Open" else "Manage",
+                            color = accentColor,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            if (showListenTogether) {
+                ListenTogetherDialog(
+                    controller = listenTogether,
+                    accentColor = accentColor,
+                    onDismiss = { showListenTogether = false }
+                )
+            }
 
             EqualizerCard(
                 bands = bands,

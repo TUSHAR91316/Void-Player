@@ -73,3 +73,11 @@ The following are outside scope:
 - Issues that require physical access to an unlocked device.
 - UI or usability issues that have no security impact.
 - Denial-of-service issues that affect only the reporting user's own device.
+
+---
+
+## Listen Together Pairing & Transport Security (v2.8)
+
+- **Key Agreement**: Ephemeral ECDH P-256 (`secp256r1`) with HMAC-SHA256 commitment and 6-digit numeric comparison (`(SHA-256(pkL || pkH || nL || nH) as u32) mod 1_000_000`).
+- **Session Encryption**: HKDF-SHA256 derives separate directional AES-256-GCM keys (`kHL`, `kLH`) with strictly monotonic 64-bit frame counters and replay rejection, plus `kClock` for truncated HMAC-SHA256 UDP clock packets.
+- **Hardening**: Host binds TCP/UDP (`47100–47199`) only during an active session, caps concurrent connections at 8, enforces a 15 s unauthenticated timeout, bans repeated auth failures per IP for 10 minutes, and serves chunks strictly by active `trackId` (no filesystem paths).

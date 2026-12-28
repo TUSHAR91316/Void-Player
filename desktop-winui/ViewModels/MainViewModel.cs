@@ -14,6 +14,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using VoidPlayer.WinUI.Models;
 using VoidPlayer.WinUI.Services;
+using VoidPlayer.WinUI.Services.Sync;
 
 namespace VoidPlayer.WinUI.ViewModels;
 
@@ -31,6 +32,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public string AppVersion => GetType().Assembly.GetName().Version?.ToString(3) ?? "";
     public AudioPlayerService Player { get; }
     public LibraryService Library { get; }
+    public ListenTogether ListenTogether { get; }
 
     [ObservableProperty]
     public partial string SearchQuery { get; set; } = string.Empty;
@@ -155,6 +157,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         Player = new AudioPlayerService();
         Library = new LibraryService();
+        ListenTogether = new ListenTogether(
+            Player,
+            title => Player.RunAsync(() => Library.Songs.Where(s => s.Title == title).Take(5).Select(s => s.FilePath).ToList()).GetAwaiter().GetResult(),
+            System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VoidPlayer", "sync"),
+            AppVersion,
+            Environment.MachineName);
 
         // 1. Load persisted settings
         var settings = PlayerSettingsStore.Load();
@@ -246,8 +254,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private async Task InitializeLibraryAsync()
     {
         await Library.LoadSavedLibraryAsync();
-        var sqlStats = Library.EnsureSqliteStore().LoadListeningStats();
-        if (sqlStats.Count > 0) Player.LoadListeningStats(sqlStats);
         UpdateFilteredSongs();
         RefreshAiHub();
         OnPropertyChanged(nameof(FavoritesCount));
@@ -675,8 +681,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             OnlineLyricsEnabled = OnlineLyricsEnabled,
             ListeningStats = Player.ListeningStats.ToDictionary(k => k.Key, v => v.Value),
             LastQueueIds = Player.Queue.Select(song => song.Id).ToList(),
-            LastCurrentSongId = Player.CurrentSong?.Id,
-            LastPositionMs = (long)Math.Max(0, Player.CurrentPosition.TotalMilliseconds)
+            LastCurrentSongId = Player.ResumeSongId,
+            LastPositionMs = (long)Math.Max(0, Player.ResumePosition.TotalMilliseconds)
         };
         PlayerSettingsStore.SaveDebounced(settings);
     }
@@ -704,8 +710,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             OnlineLyricsEnabled = OnlineLyricsEnabled,
             ListeningStats = Player.ListeningStats,
             LastQueueIds = Player.Queue.Select(song => song.Id).ToList(),
-            LastCurrentSongId = Player.CurrentSong?.Id,
-            LastPositionMs = (long)Math.Max(0, Player.CurrentPosition.TotalMilliseconds)
+            LastCurrentSongId = Player.ResumeSongId,
+            LastPositionMs = (long)Math.Max(0, Player.ResumePosition.TotalMilliseconds)
         };
         PlayerSettingsStore.SaveImmediate(settings);
     }
@@ -722,6 +728,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _aiHubRefreshCts?.Cancel();
         _aiHubRefreshCts?.Dispose();
         _aiHubRefreshCts = null;
+        ListenTogether.Dispose();
         Library.Flush();
         SaveSettingsImmediate();
         _sleepTimer?.Dispose();

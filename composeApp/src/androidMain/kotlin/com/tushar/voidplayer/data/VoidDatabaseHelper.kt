@@ -10,93 +10,19 @@ import com.tushar.voidplayer.utils.ListeningStats
 
 /**
  * Storage v2 SQLite database helper for Void Player on Android.
- * Stores songs, FTS4 full-text index, favorites, playlists, tag metadata cache, and
+ * Stores songs, favorites, playlists, tag metadata cache, and
  * listening statistics, with an atomic one-time migration from v2.4 SharedPreferences.
  */
-class VoidDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
+class VoidDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, AndroidDatabaseSchema.VERSION) {
 
     init {
         setWriteAheadLoggingEnabled(true)
     }
 
-    override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS songs (
-                id INTEGER PRIMARY KEY,
-                title TEXT NOT NULL,
-                artist TEXT NOT NULL,
-                album TEXT NOT NULL,
-                duration INTEGER NOT NULL,
-                uri TEXT NOT NULL,
-                genre TEXT NOT NULL DEFAULT '',
-                bpm INTEGER NOT NULL DEFAULT 0,
-                musical_key TEXT NOT NULL DEFAULT '',
-                acoustic_energy REAL NOT NULL DEFAULT 0.5,
-                dominant_mood TEXT NOT NULL DEFAULT '',
-                rg_track REAL,
-                rg_album REAL,
-                folder_path TEXT NOT NULL DEFAULT '',
-                updated_at INTEGER NOT NULL DEFAULT 0
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS songs_fts USING fts4(song_id, title, artist, album, genre)"
-        )
-        db.execSQL(
-            "CREATE TABLE IF NOT EXISTS favorites (song_id INTEGER PRIMARY KEY)"
-        )
-        db.execSQL(
-            "CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0)"
-        )
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS playlist_items (
-                playlist_id TEXT NOT NULL,
-                song_id INTEGER NOT NULL,
-                position INTEGER NOT NULL,
-                PRIMARY KEY (playlist_id, song_id)
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS tag_cache (
-                cache_key TEXT PRIMARY KEY,
-                modified INTEGER NOT NULL,
-                bpm INTEGER NOT NULL,
-                musical_key TEXT NOT NULL,
-                title TEXT NOT NULL,
-                artist TEXT NOT NULL,
-                album TEXT NOT NULL,
-                duration INTEGER NOT NULL,
-                genre TEXT NOT NULL,
-                rg_track REAL,
-                rg_album REAL
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS listening_stats (
-                song_id INTEGER PRIMARY KEY,
-                plays INTEGER NOT NULL,
-                completions INTEGER NOT NULL,
-                skips INTEGER NOT NULL,
-                repeats INTEGER NOT NULL,
-                last_played INTEGER NOT NULL
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-        )
-    }
+    override fun onCreate(db: SQLiteDatabase) = AndroidDatabaseSchema.create(db::execSQL)
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        onCreate(db)
-    }
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
+        AndroidDatabaseSchema.upgrade(oldVersion, db::execSQL)
 
     /**
      * Atomically migrates v2.4 SharedPreferences stores into SQLite exactly once.
@@ -256,11 +182,11 @@ class VoidDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         }
     }
 
-    fun loadTagCache(maxEntries: Int = 5000): MutableMap<String, LegacyTagEntry> {
+    fun loadTagCache(): MutableMap<String, LegacyTagEntry> {
         val result = LinkedHashMap<String, LegacyTagEntry>()
         readableDatabase.rawQuery(
-            "SELECT cache_key, modified, bpm, musical_key, title, artist, album, duration, genre, rg_track, rg_album FROM tag_cache ORDER BY modified DESC LIMIT ?",
-            arrayOf(maxEntries.toString())
+            "SELECT cache_key, modified, bpm, musical_key, title, artist, album, duration, genre, rg_track, rg_album FROM tag_cache",
+            null
         ).use { c ->
             while (c.moveToNext()) {
                 val entry = LegacyTagEntry(
@@ -309,8 +235,41 @@ class VoidDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         }
     }
 
-    fun removeTagEntry(cacheKey: String) {
-        writableDatabase.delete("tag_cache", "cache_key = ?", arrayOf(cacheKey))
+    fun removeTagEntries(cacheKeys: Collection<String>) = inTransaction { db ->
+        cacheKeys.forEach { db.delete("tag_cache", "cache_key = ?", arrayOf(it)) }
+    }
+
+    /**
+     * Moves favorites, playlist entries and play counts to the right songs after a scan, then
+     * remembers which file each ID stands for. Returns true when links moved.
+     */
+    fun reconcileSongLinks(scanned: Map<Long, SongFile>, parkedId: (String) -> Long): Boolean = inTransaction { db ->
+        val known = HashMap<Long, SongFile>()
+        db.rawQuery("SELECT song_id, path, duration FROM song_files", null).use { c ->
+            while (c.moveToNext()) known[c.getLong(0)] = SongFile(c.getString(1), c.getLong(2))
+        }
+        val moves = SongLinkPlanner.plan(known, scanned, parkedId)
+        AndroidDatabaseSchema.moveLinks(moves, db::execSQL)
+        db.execSQL(AndroidDatabaseSchema.DELETE_UNLINKED_FILES)
+        for ((id, file) in scanned) {
+            val cv = ContentValues().apply {
+                put("song_id", id)
+                put("path", file.path)
+                put("duration", file.durationMs)
+            }
+            db.insertWithOnConflict("song_files", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+        moves.isNotEmpty()
+    }
+
+    private fun <T> inTransaction(block: (SQLiteDatabase) -> T): T {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            return block(db).also { db.setTransactionSuccessful() }
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun replaceSongsSnapshot(songs: List<Song>) {
@@ -319,7 +278,6 @@ class VoidDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         db.beginTransaction()
         try {
             db.delete("songs", null, null)
-            db.delete("songs_fts", null, null)
             for (song in songs) {
                 val cv = ContentValues().apply {
                     put("id", song.id)
@@ -339,15 +297,6 @@ class VoidDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                     put("updated_at", now)
                 }
                 db.insertWithOnConflict("songs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-
-                val fts = ContentValues().apply {
-                    put("song_id", song.id.toString())
-                    put("title", song.title)
-                    put("artist", song.artist)
-                    put("album", song.album)
-                    put("genre", song.genre)
-                }
-                db.insert("songs_fts", null, fts)
             }
             db.setTransactionSuccessful()
         } finally {
@@ -428,9 +377,42 @@ class VoidDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         writableDatabase.insertWithOnConflict("listening_stats", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    fun getContentKey(songId: Long): String? {
+        readableDatabase.rawQuery(
+            "SELECT content_key FROM songs WHERE id = ? LIMIT 1",
+            arrayOf(songId.toString())
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return c.getString(0).takeIf { it.isNotBlank() }
+        }
+    }
+
+    fun setContentKey(songId: Long, contentKey: String) {
+        val cv = ContentValues().apply { put("content_key", contentKey) }
+        writableDatabase.update("songs", cv, "id = ?", arrayOf(songId.toString()))
+    }
+
+    fun findSongUriByContentKey(contentKey: String): String? {
+        if (contentKey.isBlank()) return null
+        readableDatabase.rawQuery(
+            "SELECT uri FROM songs WHERE content_key = ? LIMIT 1",
+            arrayOf(contentKey)
+        ).use { c ->
+            return if (c.moveToFirst()) c.getString(0) else null
+        }
+    }
+
+    /** IDs and URIs of songs with this title, used to find a song another device offers. */
+    fun findSongsByTitle(title: String): List<Pair<Long, String>> {
+        val result = mutableListOf<Pair<Long, String>>()
+        readableDatabase.rawQuery("SELECT id, uri FROM songs WHERE title = ?", arrayOf(title)).use { c ->
+            while (c.moveToNext()) result += c.getLong(0) to c.getString(1)
+        }
+        return result
+    }
+
     companion object {
         private const val DB_NAME = "VoidPlayer_v2.db"
-        private const val DB_VERSION = 1
         private const val META_V2_MIGRATED = "v2_migrated"
 
         @Volatile

@@ -1,0 +1,5 @@
+- New: Listen Together. Play the same song at the same time on your phone and other devices in the same Wi-Fi.
+- Favorites, playlists and stats stay with the right song after a rescan.
+- A failed tag edit no longer damages the song file.
+- Playback recovers after a song that cannot be played.
+- Faster rescans of large libraries.

@@ -20,6 +20,44 @@
                            FontSize="13"/>
             </StackPanel>
 
+            <!-- LISTEN TOGETHER -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="20">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Listen Together"
+                               FontSize="16"
+                               FontWeight="SemiBold"/>
+                    <TextBlock Text="Play the same song at the same time on your phone and PC. Both must be on the same Wi-Fi."
+                               FontSize="13"
+                               TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock x:Name="SyncStatusText"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <StackPanel x:Name="SyncOffPanel" Spacing="12">
+                        <Button x:Name="SyncStartButton" Content="Start session" Click="OnSyncStartClick"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBox x:Name="SyncAddressBox"
+                                     Width="240"
+                                     PlaceholderText="Host address, like 192.168.1.5:47100"
+                                     AutomationProperties.Name="Host address"/>
+                            <Button x:Name="SyncJoinButton" Content="Join" Click="OnSyncJoinClick"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <Slider x:Name="SyncDelaySlider"
+                            Header="Output delay (ms). Move it if this PC sounds early or late."
+                            Minimum="-300" Maximum="500" StepFrequency="5"
+                            Width="360" HorizontalAlignment="Left"
+                            ValueChanged="OnSyncDelayChanged"/>
+                    <Button x:Name="SyncStopButton" Click="OnSyncStopClick"/>
+                </StackPanel>
+            </Border>
+
             <!-- 1. PLAYBACK & AUDIO PREFERENCES -->
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
