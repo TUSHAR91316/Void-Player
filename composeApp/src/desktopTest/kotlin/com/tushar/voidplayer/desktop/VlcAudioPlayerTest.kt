@@ -12,13 +12,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-private class FakeDesktopPlaybackBackend : DesktopPlaybackBackend {
+internal class FakeDesktopPlaybackBackend : DesktopPlaybackBackend {
     var onTimeChanged: ((Long) -> Unit)? = null
     var onDurationChanged: ((Long) -> Unit)? = null
     var onFinished: (() -> Unit)? = null
     var onError: ((String) -> Unit)? = null
 
-    val playedUris = mutableListOf<Pair<String, Long>>()
+    val playedUris: MutableList<Pair<String, Long>> = java.util.concurrent.CopyOnWriteArrayList()
     var lastVolumePercent: Int = 100
     var lastEqBands5: List<Float> = emptyList()
     var lastBassBoost: Int = 0
@@ -103,6 +103,40 @@ class VlcAudioPlayerTest {
         waitForDispatcher()
         assertEquals(listOf(1L, 3L), player.currentQueue.value.map { it.id })
 
+        player.cleanUp()
+    }
+
+    @Test
+    fun queuedSongsStayUniqueSoTheQueueDoesNotLoop() {
+        val (player, fake) = createPlayer()
+        val songs = (1L..4L).map { Song(it, "S$it", "Artist", duration = 120_000, uri = "/music/$it.flac") }
+
+        player.playFromList(songs, songs[2])
+        player.playNext(songs[0]) // Already queued, before the current song.
+        player.addToQueue(songs[1])
+        player.playNext(songs[2]) // The current song stays where it is.
+        waitForDispatcher()
+        assertEquals(listOf(2L, 3L, 1L, 4L), player.currentQueue.value.map { it.id })
+
+        player.next()
+        player.next()
+        waitForDispatcher()
+        assertEquals(listOf("/music/3.flac", "/music/1.flac", "/music/4.flac"), fake.playedUris.map { it.first })
+
+        player.cleanUp()
+    }
+
+    @Test
+    fun livePositionMovesWhileTheUiIsHidden() {
+        var now = 1000L
+        val (player, fake) = createPlayer { now }
+        player.play(Song(1L, "One", "Artist", duration = 120_000, uri = "/music/1.flac"))
+        waitForDispatcher()
+        player.setUiVisible(false)
+        fake.onTimeChanged?.invoke(60_000L)
+        now += 200L
+        assertEquals(60_200L, player.livePositionMs())
+        assertEquals(0L, player.currentPosition.value)
         player.cleanUp()
     }
 

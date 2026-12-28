@@ -21,7 +21,7 @@ actual fun PlatformApp(
     libraryStore: LibraryStore?,
     onPickCoverArt: ((ByteArray?) -> Unit) -> Unit
 ) {
-    App(
+    MobileApp(
         repository = repository,
         player = player,
         pickedFolderUri = pickedFolderUri,

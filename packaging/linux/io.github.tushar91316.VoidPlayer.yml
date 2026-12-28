@@ -9,6 +9,7 @@ command: void-player
 finish-args:
   - --socket=pulseaudio
   - --share=ipc
+  - --share=network
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
@@ -16,6 +17,7 @@ finish-args:
   - --own-name=org.mpris.MediaPlayer2.VoidPlayer
   - --own-name=io.github.tushar91316.VoidPlayer
   - --talk-name=org.freedesktop.portal.*
+  - --talk-name=org.freedesktop.Avahi
 
 modules:
   - name: libvlc

@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
+class AndroidAudioPlayer(private val context: Context) : AudioPlayer, com.tushar.voidplayer.sync.schedule.SyncablePlayer {
 
     private val audioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
@@ -133,6 +133,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         .apply {
             setAudioAttributes(audioAttributes, true)
             setHandleAudioBecomingNoisy(true)
+            setWakeMode(C.WAKE_MODE_NETWORK)
             // WAKE_MODE_NONE: no WAKE_LOCK or WifiLock is acquired.
             // WAKE_MODE_LOCAL and WAKE_MODE_NETWORK both require android.permission.WAKE_LOCK
             // which is not declared in AndroidManifest.xml. Using them would throw
@@ -156,7 +157,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
 
     private val audioPrefs = context.getSharedPreferences("VoidPlayerAudioSettings", Context.MODE_PRIVATE)
     private val db by lazy { com.tushar.voidplayer.data.VoidDatabaseHelper.getInstance(context) }
-    private val listeningStats = loadListeningStats()
+    private var listeningStats = loadListeningStats()
     private val _customEqPresets = MutableStateFlow(loadCustomEqPresets())
     override val customEqPresets: StateFlow<List<com.tushar.voidplayer.player.EqPreset>> = _customEqPresets.asStateFlow()
 
@@ -255,6 +256,9 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val endedNaturally = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                // ExoPlayer stays idle after an error. This also covers skips from the
+                // notification, the car and headsets, which do not go through next().
+                if (player.playerError != null) player.prepare()
                 val previousId = _currentSong.value?.id
                 val index = player.currentMediaItemIndex
                 if (index in playlist.indices) {
@@ -278,8 +282,9 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
                 }
             }
 
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                _error.value = "Playback Error: ${error.message}"
+            // Called with null once prepare() clears the error.
+            override fun onPlayerErrorChanged(error: androidx.media3.common.PlaybackException?) {
+                _error.value = error?.let { "Playback Error: ${it.message}" }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -923,6 +928,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
      * applies the returned MediaItems to the same ExoPlayer instance.
      */
     internal fun prepareSessionQueue(songs: List<Song>) {
+        if (followedSongId != null) endFollowMode()
         playlist = songs
         _currentQueue.value = songs
         if (songs.isEmpty()) {
@@ -1013,30 +1019,35 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         // Some SAF files report duration 0 until prepared; keep the saved position then.
         val savedPosition = audioPrefs.getLong("resume_position_ms", 0L).coerceAtLeast(0L)
             .let { if (knownDuration > 0L) it.coerceAtMost(knownDuration) else it }
+        restorePaused(restoredQueue, currentIndex, savedPosition)
+    }
+
+    private fun restorePaused(queue: List<Song>, index: Int, positionMs: Long) {
         // Restoring a paused queue is not a play: keep it out of the listening stats.
         restoringPlayback = true
         try {
-            setPlaylist(restoredQueue)
-            player.seekTo(currentIndex, savedPosition)
+            setPlaylist(queue)
+            player.seekTo(index, positionMs)
             player.pause()
-            _currentSong.value = restoredQueue[currentIndex]
+            _currentSong.value = queue[index]
         } finally {
             restoringPlayback = false
         }
-        activeTrackId = restoredQueue[currentIndex].id
-        _currentPosition.value = savedPosition
-        lastPolledPositionMs = savedPosition
-        loadArtworkForSong(restoredQueue[currentIndex])
-        savePlaybackSnapshot(savedPosition)
+        activeTrackId = queue[index].id
+        _currentPosition.value = positionMs
+        lastPolledPositionMs = positionMs
+        loadArtworkForSong(queue[index])
+        savePlaybackSnapshot(positionMs)
         queueAiDjPick()
     }
 
     override fun play(song: Song) {
+        if (followedSongId != null) endFollowMode() // Picking a song ends following.
         val index = playlist.indexOfFirst { it.id == song.id }
         if (index != -1) {
             _currentSong.value = song
             player.seekTo(index, 0)
-            player.play()
+            resume()
         } else {
             setPlaylist(listOf(song))
             _currentSong.value = song
@@ -1067,7 +1078,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
      * a play for the new one. Calling it again for the same track is a no-op for stats.
      */
     private fun onTrackStarted(endedNaturally: Boolean = false) {
-        if (restoringPlayback) return
+        if (restoringPlayback || followedSongId != null) return
         val id = _currentSong.value?.id ?: return
         val previousId = activeTrackId
         val isNewTrack = previousId != id
@@ -1086,6 +1097,11 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
             while (playHistory.size > PLAY_HISTORY_SIZE) playHistory.removeFirst()
         }
         queueAiDjPick()
+    }
+
+    /** Song IDs can change in a scan, and saving counts under the old IDs would undo that. */
+    fun reloadListeningStats() {
+        scope.launch { listeningStats = loadListeningStats() }
     }
 
     private fun loadListeningStats(): MutableMap<Long, com.tushar.voidplayer.utils.ListeningStats> {
@@ -1163,15 +1179,95 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         }
     }
 
+    private var syncRateNudge: Float = 1.0f
+    private var scheduledPlayJob: kotlinx.coroutines.Job? = null
+    /** The host's song while following a Listen Together session. */
+    private var followedSongId: Long? = null
+    private var followedRate = 1.0f
+
     override fun setPlaybackSpeed(speed: Float) {
         val safeSpeed = speed.coerceIn(0.25f, 3.0f)
         _playbackSpeed.value = safeSpeed
+        applyEffectiveSpeed()
+        saveAudioSettings()
+    }
+
+    private fun applyEffectiveSpeed() {
+        val base = if (followedSongId != null) followedRate else _playbackSpeed.value
+        val effective = (base * syncRateNudge).coerceIn(0.25f, 3.0f)
         try {
-            player.setPlaybackSpeed(safeSpeed)
+            player.setPlaybackSpeed(effective)
         } catch (e: Throwable) {
             e.printStackTrace()
         }
-        saveAudioSettings()
+    }
+
+    // Media3 allows calls to ExoPlayer on the main thread only, so these run there too.
+    override fun playScheduled(song: Song, startAtLocalNanos: Long, positionMs: Long, rate: Float) {
+        scheduledPlayJob?.cancel()
+        activeTrackId = null // The host's songs stay out of the listening stats.
+        followedSongId = song.id
+        followedRate = rate
+        // The transition listener looks the current song up in this list.
+        playlist = listOf(song)
+        _currentQueue.value = playlist
+        _currentSong.value = song
+        player.pause()
+        player.repeatMode = Player.REPEAT_MODE_OFF
+        player.setMediaItem(
+            MediaItem.Builder()
+                .setMediaId(song.id.toString())
+                .setUri(song.uri)
+                .setMediaMetadata(
+                    MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setAlbumTitle(song.album).build()
+                )
+                .build(),
+            positionMs.coerceAtLeast(0L)
+        )
+        applyEffectiveSpeed()
+        player.prepare()
+        loadArtworkForSong(song)
+        scheduledPlayJob = scope.launch {
+            val delayMs = (startAtLocalNanos - android.os.SystemClock.elapsedRealtimeNanos()) / 1_000_000L
+            if (delayMs > 0L) delay(delayMs)
+            player.play()
+        }
+    }
+
+    override fun livePositionMs(): Long? =
+        if (player.playbackState == Player.STATE_IDLE) null else player.currentPosition
+
+    override fun setRateNudge(factor: Float) {
+        val nudge = factor.coerceIn(0.98f, 1.02f)
+        if (nudge == syncRateNudge) return
+        syncRateNudge = nudge
+        applyEffectiveSpeed()
+    }
+
+    override fun stopFollowing(queue: List<Song>, song: Song?, positionMs: Long) {
+        scheduledPlayJob?.cancel()
+        syncRateNudge = 1.0f
+        val stillFollowing = followedSongId != null
+        endFollowMode()
+        if (!stillFollowing) return
+        player.pause()
+        _currentSong.value = null
+        val index = queue.indexOfFirst { it.id == song?.id }
+        if (index >= 0) restorePaused(queue, index, positionMs) else setPlaylist(queue)
+    }
+
+    private fun endFollowMode() {
+        followedSongId = null
+        applyRepeatMode()
+        applyEffectiveSpeed()
+    }
+
+    private fun applyRepeatMode() {
+        player.repeatMode = when (_repeatMode.value) {
+            AudioPlayer.RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            AudioPlayer.RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            AudioPlayer.RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+        }
     }
 
     override fun setVolume(volume: Float) {
@@ -1235,8 +1331,14 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
         applyAutoVibeEqForCurrentSong()
     }
 
-    override fun pause() { player.pause() }
-    override fun resume() { player.play() }
+    override fun pause() {
+        scheduledPlayJob?.cancel()
+        player.pause()
+    }
+    override fun resume() {
+        player.prepare() // Needed after an error; does nothing when the player is ready.
+        player.play()
+    }
 
     override fun next() {
         if (player.hasNextMediaItem()) {
@@ -1264,11 +1366,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
             AudioPlayer.RepeatMode.ONE -> AudioPlayer.RepeatMode.OFF
         }
         _repeatMode.value = nextMode
-        player.repeatMode = when (nextMode) {
-            AudioPlayer.RepeatMode.OFF -> Player.REPEAT_MODE_OFF
-            AudioPlayer.RepeatMode.ALL -> Player.REPEAT_MODE_ALL
-            AudioPlayer.RepeatMode.ONE -> Player.REPEAT_MODE_ONE
-        }
+        if (followedSongId == null) applyRepeatMode()
         saveAudioSettings()
     }
 
@@ -1324,7 +1422,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer {
     }
 
     private fun savePlaybackSnapshot(positionMs: Long = player.currentPosition) {
-        if (playlist.isEmpty()) return
+        if (playlist.isEmpty() || followedSongId != null) return
         val currentId = _currentSong.value?.id?.takeIf { id -> playlist.any { it.id == id } }
             ?: playlist.getOrNull(player.currentMediaItemIndex)?.id
             ?: return

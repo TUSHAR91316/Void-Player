@@ -75,16 +75,20 @@ kotlin {
     }
 }
 
+// The only place that holds the Linux app version. DesktopBuildInfo reads it at run time.
+val linuxVersion = "2.8.0"
+
 compose.desktop {
     application {
         mainClass = "com.tushar.voidplayer.desktop.MainKt"
+        jvmArgs("-Dvoidplayer.version=$linuxVersion")
         nativeDistributions {
             targetFormats(
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb,
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.AppImage
             )
             packageName = "void-player"
-            packageVersion = "2.7.1"
+            packageVersion = linuxVersion
             description = "Void Player - Hi-Fi Audio Experience"
             vendor = "Byte-Labs"
             linux {

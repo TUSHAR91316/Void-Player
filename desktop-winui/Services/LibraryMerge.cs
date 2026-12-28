@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace VoidPlayer.WinUI.Services;
 
@@ -41,6 +42,25 @@ public static class LibraryMerge
                 track.DateAdded = old.DateAdded;
             }
         }
+    }
+
+    /// <summary>
+    /// The previous tracks inside folders that a scan could not read, such as an unplugged
+    /// drive, without the ones the scan did find.
+    /// </summary>
+    public static List<T> SongsOfUnreadFolders<T>(
+        IEnumerable<T> previous, IEnumerable<T> scanned, IReadOnlyCollection<string> unreadFolders)
+        where T : ITrackUserState
+    {
+        if (unreadFolders.Count == 0) return [];
+        // The closing separator keeps D:\Music from also matching D:\Music2.
+        var prefixes = unreadFolders.Select(folder => NormalizePath(folder).TrimEnd('\\') + '\\').ToArray();
+        var found = scanned.Select(track => NormalizePath(track.FilePath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return previous.Where(track =>
+        {
+            string path = NormalizePath(track.FilePath);
+            return prefixes.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) && found.Add(path);
+        }).ToList();
     }
 
     private static string NormalizePath(string path) => path.Trim().Replace('/', '\\');

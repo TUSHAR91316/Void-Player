@@ -37,7 +37,7 @@ internal class LinuxFolderWatcher(
                 count = registerRecursive(File(folder), service, count)
             }
             executor.let { } // keep debounce scheduler free for callbacks
-            Thread({ pollLoop(service, onChanged) }, "VoidPlayer-WatchPoll").apply {
+            Thread({ pollLoop(service, count, onChanged) }, "VoidPlayer-WatchPoll").apply {
                 isDaemon = true
                 start()
             }
@@ -74,14 +74,22 @@ internal class LinuxFolderWatcher(
         return count
     }
 
-    private fun pollLoop(service: WatchService, onChanged: () -> Unit) {
+    private fun pollLoop(service: WatchService, startCount: Int, onChanged: () -> Unit) {
+        var count = startCount
         while (running.get()) {
             val key: WatchKey = try {
                 service.take()
             } catch (_: Throwable) {
                 break
             }
-            val hasEvents = key.pollEvents().any { it.kind() != StandardWatchEventKinds.OVERFLOW }
+            val events = key.pollEvents()
+            // Watch new folders too, or files still being copied into them are missed.
+            events.filter { it.kind() == StandardWatchEventKinds.ENTRY_CREATE }.forEach { event ->
+                val created = (key.watchable() as Path).resolve(event.context() as Path).toFile()
+                count = registerRecursive(created, service, count)
+            }
+            // Events that overflowed were lost, so they need a scan as well.
+            val hasEvents = events.isNotEmpty()
             key.reset()
             if (hasEvents) {
                 pendingTrigger?.cancel(false)

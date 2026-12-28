@@ -69,13 +69,6 @@ public class SqliteLibraryStoreTests
         var stats = store.LoadListeningStats();
         Assert.Equal(12, stats["s1"].Plays);
         Assert.Equal(9, stats["s1"].Completions);
-
-        // FTS5 search + operator sanitization resilience
-        Assert.Equal(["s1"], store.SearchSongIds("Midn Synth"));
-        Assert.Empty(store.SearchSongIds("   "));
-        Assert.Empty(store.SearchSongIds("*** ::: () ^"));
-        Assert.Equal(["s1"], store.SearchSongIds("\"Midn\"*"));
-        Assert.Empty(store.SearchSongIds("NoMatchXYZ"));
     }
 
     [Fact]

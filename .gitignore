@@ -106,7 +106,7 @@ scratch/
 
 # Legacy Flutter
 legacy_flutter/build/
-legacy_flutter/.vs/
+legacy_flutter/
 
 # Local Notes, Plans & Legacy Documentation
 skil.md

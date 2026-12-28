@@ -213,7 +213,8 @@ class MainActivity : ComponentActivity() {
                             ActivityResultContracts.PickVisualMedia.ImageOnly
                         )
                     )
-                }
+                },
+                listenTogether = app.listenTogether
             )
         }
     }

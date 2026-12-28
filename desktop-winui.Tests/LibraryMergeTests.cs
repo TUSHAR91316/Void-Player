@@ -68,6 +68,25 @@ public class LibraryMergeTests
     }
 
     [Fact]
+    public void UnreadFolder_KeepsItsSongsAndNoOthers()
+    {
+        var previous = new[]
+        {
+            new FakeTrack { FilePath = @"E:\Music\usb.mp3", IsFavorite = true },
+            new FakeTrack { FilePath = @"E:\Music\found.mp3" },
+            new FakeTrack { FilePath = @"E:\Music2\other.mp3" },
+            new FakeTrack { FilePath = @"C:\Music\deleted.mp3" }
+        };
+        var scanned = new[] { new FakeTrack { FilePath = @"e:\music\FOUND.mp3" } };
+
+        var kept = LibraryMerge.SongsOfUnreadFolders(previous, scanned, [@"E:\Music"]);
+
+        Assert.Same(previous[0], Assert.Single(kept));
+        Assert.Empty(LibraryMerge.SongsOfUnreadFolders(previous, scanned, []));
+        Assert.Equal(2, LibraryMerge.SongsOfUnreadFolders(previous, scanned, [@"E:\"]).Count); // A whole drive.
+    }
+
+    [Fact]
     public void DuplicatePathsInPreviousLibrary_DoNotThrow()
     {
         var previous = new[]

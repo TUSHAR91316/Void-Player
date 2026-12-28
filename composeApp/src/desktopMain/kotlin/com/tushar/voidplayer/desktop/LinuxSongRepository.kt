@@ -10,8 +10,9 @@ import com.tushar.voidplayer.utils.GitHubReleaseChecker
 import com.tushar.voidplayer.utils.LrclibApi
 import com.tushar.voidplayer.utils.UpdateInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -24,23 +25,16 @@ class LinuxSongRepository internal constructor(
     private val defaultMusicDir: File = XdgPaths.musicDir
 ) : SongRepository {
 
-    private var cachedSongsById: Map<Long, Song> = emptyMap()
+    private val scanMutex = Mutex()
 
     override suspend fun getSongs(): List<Song> = withContext(Dispatchers.IO) {
-        val folders = store.getMonitoredFolders().ifEmpty {
-            if (defaultMusicDir.exists() && defaultMusicDir.isDirectory) {
-                store.addMonitoredFolder(defaultMusicDir.absolutePath)
-                listOf(defaultMusicDir.absolutePath)
-            } else {
-                emptyList()
-            }
+        if (store.getMonitoredFolders().isEmpty() && defaultMusicDir.isDirectory) {
+            store.addMonitoredFolder(defaultMusicDir.absolutePath)
         }
         val existing = store.loadSongs()
-        if (existing.isNotEmpty()) {
-            cachedSongsById = existing.associateBy { it.id }
-            return@withContext existing
-        }
-        scanFolders(folders)
+        if (existing.isNotEmpty()) return@withContext existing
+        scanFolders()
+        store.loadSongs()
     }
 
     override suspend fun loadFromFolder(uriString: String): List<Song> = withContext(Dispatchers.IO) {
@@ -48,58 +42,80 @@ class LinuxSongRepository internal constructor(
         if (folder.exists() && folder.isDirectory) {
             store.addMonitoredFolder(folder.absolutePath)
         }
-        val folders = store.getMonitoredFolders().ifEmpty { listOf(uriString) }
-        scanFolders(folders)
+        scanFolders()
+        store.loadSongs()
     }
 
-    suspend fun rescanAll(): List<Song> = withContext(Dispatchers.IO) {
+    fun monitoredFolders(): List<String> = store.getMonitoredFolders()
+
+    /** Returns true when the library changed. */
+    suspend fun rescanAll(): Boolean = withContext(Dispatchers.IO) {
+        scanFolders()
+    }
+
+    private suspend fun scanFolders(): Boolean = scanMutex.withLock {
+        // Read inside the lock, so a scan never works with a list that is out of date.
         val folders = store.getMonitoredFolders()
-        scanFolders(folders)
-    }
-
-    private fun scanFolders(folders: List<String>): List<Song> {
-        val prevMap = store.loadSongs().associateBy { it.id }
-        val discovered = mutableListOf<Song>()
+        if (folders.isEmpty()) return false
+        val previous = store.loadSongs().associateBy { it.id }
+        val stamps = store.loadFileStamps()
+        val found = HashSet<Long>()
+        val changed = ArrayList<Song>()
+        val newStamps = HashMap<Long, FileStamp>()
         val seenRealDirs = HashSet<Path>()
 
         folders.forEach { folderPath ->
             val root = File(folderPath)
-            if (root.exists() && root.isDirectory) {
-                walkAudioFiles(root, root, seenRealDirs) { file ->
-                    val abs = file.absolutePath
-                    val id = stablePathId(abs)
-                    val parsed = JaudioTaggerCodec.readMetadata(file)
-                    val prev = prevMap[id]
-                    val relFolder = runCatching {
-                        file.parentFile?.toPath()?.let { parent ->
-                            val rel = root.toPath().relativize(parent).toString().replace('\\', '/')
-                            if (rel.isBlank() || rel == ".") root.name else "${root.name}/$rel"
-                        }
-                    }.getOrNull() ?: file.parentFile?.name.orEmpty()
-
-                    discovered += Song(
-                        id = id,
-                        title = parsed?.title ?: file.nameWithoutExtension,
-                        artist = parsed?.artist ?: "Unknown Artist",
-                        album = parsed?.album ?: "Unknown Album",
-                        duration = parsed?.durationMs ?: 0L,
-                        uri = abs,
-                        isFavorite = prev?.isFavorite ?: false,
-                        genre = parsed?.genre ?: "",
-                        bpm = parsed?.bpm ?: 0,
-                        musicalKey = parsed?.initialKey ?: "",
-                        replayGainTrackDb = parsed?.replayGainTrackDb,
-                        replayGainAlbumDb = parsed?.replayGainAlbumDb,
-                        folderPath = relFolder
-                    )
+            if (!root.isDirectory) {
+                // A drive that is not mounted right now keeps its songs.
+                val prefix = root.absolutePath + File.separator
+                previous.values.filter { it.uri.startsWith(prefix) }.forEach { found += it.id }
+                return@forEach
+            }
+            walkAudioFiles(root, root, seenRealDirs) { file ->
+                val id = stablePathId(file.absolutePath)
+                if (!found.add(id)) return@walkAudioFiles
+                val stamp = FileStamp(file.lastModified(), file.length())
+                val folder = libraryFolder(root, file)
+                val prev = previous[id]
+                if (prev != null && stamps[id] == stamp) {
+                    if (prev.folderPath == folder) return@walkAudioFiles
+                    changed += prev.copy(folderPath = folder)
+                } else {
+                    changed += readSong(id, file, folder)
                 }
+                newStamps[id] = stamp
             }
         }
-        val deduped = discovered.distinctBy { it.id }
-        store.saveSongs(deduped)
-        val reloaded = store.loadSongs()
-        cachedSongsById = reloaded.associateBy { it.id }
-        return reloaded
+        val removed = previous.keys - found
+        if (changed.isEmpty() && removed.isEmpty()) return false
+        store.saveSongs(changed, newStamps, removed)
+        true
+    }
+
+    private fun libraryFolder(root: File, file: File): String = runCatching {
+        file.parentFile?.toPath()?.let { parent ->
+            val rel = root.toPath().relativize(parent).toString().replace('\\', '/')
+            if (rel.isBlank() || rel == ".") root.name else "${root.name}/$rel"
+        }
+    }.getOrNull() ?: file.parentFile?.name.orEmpty()
+
+    private fun readSong(id: Long, file: File, folder: String): Song {
+        val parsed = JaudioTaggerCodec.readMetadata(file)
+        return Song(
+            id = id,
+            title = parsed?.title ?: file.nameWithoutExtension,
+            artist = parsed?.artist ?: "Unknown Artist",
+            album = parsed?.album ?: "Unknown Album",
+            duration = parsed?.durationMs ?: 0L,
+            uri = file.absolutePath,
+            genre = parsed?.genre ?: "",
+            bpm = parsed?.bpm ?: 0,
+            musicalKey = parsed?.initialKey ?: "",
+            replayGainTrackDb = parsed?.replayGainTrackDb,
+            replayGainAlbumDb = parsed?.replayGainAlbumDb,
+            folderPath = folder
+        )
     }
 
     override suspend fun loadArt(uriString: String): ByteArray? = withContext(Dispatchers.IO) {
@@ -213,7 +229,7 @@ class LinuxSongRepository internal constructor(
 
     override fun isFdroidBuild(): Boolean = !System.getenv("FLATPAK_ID").isNullOrBlank()
 
-    override fun appVersionName(): String = "2.6.0"
+    override fun appVersionName(): String = DesktopBuildInfo.version
 
     override suspend fun saveLyrics(song: Song, lrcContent: String) = withContext(Dispatchers.IO) {
         lyricsCacheDir.mkdirs()
@@ -246,27 +262,14 @@ class LinuxSongRepository internal constructor(
         )
     }
 
-    private fun readSettingBoolean(key: String, default: Boolean): Boolean {
-        if (!settingsFile.exists()) return default
-        return runCatching { JSONObject(settingsFile.readText()).optBoolean(key, default) }.getOrDefault(default)
-    }
+    private fun readSettingBoolean(key: String, default: Boolean): Boolean =
+        runCatching { DesktopSettings.read(settingsFile).optBoolean(key, default) }.getOrDefault(default)
 
-    private fun readSettingString(key: String, default: String): String {
-        if (!settingsFile.exists()) return default
-        return runCatching { JSONObject(settingsFile.readText()).optString(key, default) }.getOrDefault(default)
-    }
+    private fun readSettingString(key: String, default: String): String =
+        runCatching { DesktopSettings.read(settingsFile).optString(key, default) }.getOrDefault(default)
 
     private fun writeSetting(key: String, value: Any) {
-        runCatching {
-            settingsFile.parentFile?.mkdirs()
-            val obj = if (settingsFile.exists()) {
-                runCatching { JSONObject(settingsFile.readText()) }.getOrElse { JSONObject() }
-            } else {
-                JSONObject()
-            }
-            obj.put(key, value)
-            settingsFile.writeText(obj.toString(2))
-        }
+        runCatching { DesktopSettings.update(settingsFile) { it.put(key, value) } }
     }
 
     companion object {

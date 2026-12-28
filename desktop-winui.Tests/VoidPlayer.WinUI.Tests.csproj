@@ -23,15 +23,16 @@
     <Compile Include="..\desktop-winui\Services\FolderTree.cs" Link="Linked\FolderTree.cs" />
     <Compile Include="..\desktop-winui\Services\SqliteLibraryStore.cs" Link="Linked\SqliteLibraryStore.cs" />
     <Compile Include="..\desktop-winui\Services\SpectrumAnalyzer.cs" Link="Linked\SpectrumAnalyzer.cs" />
+    <Compile Include="..\desktop-winui\Services\Sync\*.cs" LinkBase="Linked" />
     <Compile Include="..\desktop-winui\Models\AudioCodecInfo.cs" Link="Linked\AudioCodecInfo.cs" />
     <Compile Include="..\desktop-winui\Models\AiInsightsData.cs" Link="Linked\AiInsightsData.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageReference Include="coverlet.collector" Version="10.1.1">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
