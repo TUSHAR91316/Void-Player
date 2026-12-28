@@ -6,6 +6,9 @@ import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
 
+/** Size and time of a file when its tags were last read. */
+internal data class FileStamp(val modified: Long, val size: Long)
+
 internal class DesktopSqliteStore(private val dbFile: File) {
 
     init {
@@ -33,33 +36,17 @@ internal class DesktopSqliteStore(private val dbFile: File) {
                         replay_gain_album_db REAL,
                         folder_path TEXT NOT NULL DEFAULT '',
                         last_modified INTEGER NOT NULL DEFAULT 0,
-                        file_size INTEGER NOT NULL DEFAULT 0
+                        file_size INTEGER NOT NULL DEFAULT 0,
+                        content_key TEXT NOT NULL DEFAULT ''
                     );
                     """.trimIndent()
                 )
-                st.execute(
-                    """
-                    CREATE VIRTUAL TABLE IF NOT EXISTS songs_fts USING fts5(
-                        title, artist, album, genre, content='songs', content_rowid='id'
-                    );
-                    """.trimIndent()
-                )
-                st.execute(
-                    """
-                    CREATE TRIGGER IF NOT EXISTS songs_ai AFTER INSERT ON songs BEGIN
-                        INSERT INTO songs_fts(rowid, title, artist, album, genre)
-                        VALUES (new.id, new.title, new.artist, new.album, new.genre);
-                    END;
-                    """.trimIndent()
-                )
-                st.execute(
-                    """
-                    CREATE TRIGGER IF NOT EXISTS songs_ad AFTER DELETE ON songs BEGIN
-                        INSERT INTO songs_fts(songs_fts, rowid, title, artist, album, genre)
-                        VALUES ('delete', old.id, old.title, old.artist, old.album, old.genre);
-                    END;
-                    """.trimIndent()
-                )
+                runCatching { st.execute("ALTER TABLE songs ADD COLUMN content_key TEXT NOT NULL DEFAULT '';") }
+                st.execute("CREATE INDEX IF NOT EXISTS idx_songs_content_key ON songs(content_key);")
+                // Search runs in memory. The triggers go first, or every insert would fail.
+                st.execute("DROP TRIGGER IF EXISTS songs_ai;")
+                st.execute("DROP TRIGGER IF EXISTS songs_ad;")
+                st.execute("DROP TABLE IF EXISTS songs_fts;")
                 st.execute(
                     """
                     CREATE TABLE IF NOT EXISTS favorites (
@@ -118,16 +105,35 @@ internal class DesktopSqliteStore(private val dbFile: File) {
         }
     }
 
-    fun saveSongs(songs: List<Song>) = withConnection { conn ->
+    fun loadFileStamps(): Map<Long, FileStamp> = withConnection { conn ->
+        conn.createStatement().use { st ->
+            st.executeQuery("SELECT id, last_modified, file_size FROM songs").use { rs ->
+                buildMap { while (rs.next()) put(rs.getLong(1), FileStamp(rs.getLong(2), rs.getLong(3))) }
+            }
+        }
+    }
+
+    /** Adds or replaces [songs] and deletes [removedIds]. Other rows keep their content key. */
+    fun saveSongs(
+        songs: List<Song>,
+        stamps: Map<Long, FileStamp> = emptyMap(),
+        removedIds: Collection<Long> = emptyList()
+    ) = withConnection { conn ->
         conn.autoCommit = false
         try {
-            conn.createStatement().use { it.execute("DELETE FROM songs") }
+            conn.prepareStatement("DELETE FROM songs WHERE id = ?").use { ps ->
+                removedIds.forEach {
+                    ps.setLong(1, it)
+                    ps.addBatch()
+                }
+                ps.executeBatch()
+            }
             conn.prepareStatement(
                 """
-                INSERT INTO songs(
+                INSERT OR REPLACE INTO songs(
                     id, title, artist, album, duration, uri, genre, bpm, musical_key,
-                    replay_gain_track_db, replay_gain_album_db, folder_path
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    replay_gain_track_db, replay_gain_album_db, folder_path, last_modified, file_size
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent()
             ).use { ps ->
                 songs.forEach { song ->
@@ -143,6 +149,8 @@ internal class DesktopSqliteStore(private val dbFile: File) {
                     if (song.replayGainTrackDb != null) ps.setFloat(10, song.replayGainTrackDb) else ps.setNull(10, java.sql.Types.REAL)
                     if (song.replayGainAlbumDb != null) ps.setFloat(11, song.replayGainAlbumDb) else ps.setNull(11, java.sql.Types.REAL)
                     ps.setString(12, song.folderPath)
+                    ps.setLong(13, stamps[song.id]?.modified ?: 0L)
+                    ps.setLong(14, stamps[song.id]?.size ?: 0L)
                     ps.addBatch()
                 }
                 ps.executeBatch()
@@ -191,32 +199,6 @@ internal class DesktopSqliteStore(private val dbFile: File) {
             }
         }
         result
-    }
-
-    fun searchSongs(query: String): List<Long> = withConnection { conn ->
-        val matchExpr = sanitizeFtsQuery(query) ?: return@withConnection emptyList()
-        val ids = mutableListOf<Long>()
-        try {
-            conn.prepareStatement("SELECT rowid FROM songs_fts WHERE songs_fts MATCH ? LIMIT 250").use { ps ->
-                ps.setString(1, matchExpr)
-                ps.executeQuery().use { rs ->
-                    while (rs.next()) ids += rs.getLong(1)
-                }
-            }
-        } catch (_: Throwable) {
-            val like = "%${query.trim()}%"
-            conn.prepareStatement(
-                "SELECT id FROM songs WHERE title LIKE ? OR artist LIKE ? OR album LIKE ? LIMIT 250"
-            ).use { ps ->
-                ps.setString(1, like)
-                ps.setString(2, like)
-                ps.setString(3, like)
-                ps.executeQuery().use { rs ->
-                    while (rs.next()) ids += rs.getLong(1)
-                }
-            }
-        }
-        ids
     }
 
     fun setFavorite(songId: Long, isFav: Boolean) = withConnection { conn ->
@@ -299,6 +281,41 @@ internal class DesktopSqliteStore(private val dbFile: File) {
         }
     }
 
+    fun getContentKey(songId: Long): String? = withConnection { conn ->
+        conn.prepareStatement("SELECT content_key FROM songs WHERE id = ? LIMIT 1").use { ps ->
+            ps.setLong(1, songId)
+            ps.executeQuery().use { rs ->
+                if (!rs.next()) null else rs.getString(1)?.takeIf { it.isNotBlank() }
+            }
+        }
+    }
+
+    fun setContentKey(songId: Long, contentKey: String) = withConnection { conn ->
+        conn.prepareStatement("UPDATE songs SET content_key = ? WHERE id = ?").use { ps ->
+            ps.setString(1, contentKey)
+            ps.setLong(2, songId)
+            ps.executeUpdate()
+        }
+    }
+
+    fun findSongUriByContentKey(contentKey: String): String? {
+        if (contentKey.isBlank()) return null
+        return withConnection { conn ->
+            conn.prepareStatement("SELECT uri FROM songs WHERE content_key = ? LIMIT 1").use { ps ->
+                ps.setString(1, contentKey)
+                ps.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+            }
+        }
+    }
+
+    /** IDs and paths of songs with this title, used to find a song another device offers. */
+    fun findSongsByTitle(title: String): List<Pair<Long, String>> = withConnection { conn ->
+        conn.prepareStatement("SELECT id, uri FROM songs WHERE title = ?").use { ps ->
+            ps.setString(1, title)
+            ps.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getLong(1) to rs.getString(2)) } }
+        }
+    }
+
     private fun loadFavoriteIds(conn: Connection): Set<Long> {
         val ids = HashSet<Long>()
         conn.createStatement().use { st ->
@@ -307,16 +324,5 @@ internal class DesktopSqliteStore(private val dbFile: File) {
             }
         }
         return ids
-    }
-
-    companion object {
-        internal fun sanitizeFtsQuery(raw: String): String? {
-            val tokens = raw.trim()
-                .split(Regex("\\s+"))
-                .map { token -> token.replace(Regex("[^\\p{L}\\p{N}]"), "") }
-                .filter { it.isNotEmpty() }
-            if (tokens.isEmpty()) return null
-            return tokens.joinToString(" ") { "\"$it\"*" }
-        }
     }
 }

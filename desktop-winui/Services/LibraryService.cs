@@ -29,6 +29,9 @@ public partial class LibraryService : ObservableObject
     private readonly SemaphoreSlim _scanGate = new(1, 1);
     private CancellationTokenSource? _saveDebounce;
     private SqliteLibraryStore? _sqliteStore;
+    private Task? _loadTask;
+    // Until the saved library is in memory, saving would replace it with an empty one.
+    private bool _loaded;
 
     internal SqliteLibraryStore EnsureSqliteStore()
     {
@@ -59,6 +62,7 @@ public partial class LibraryService : ObservableObject
     public async Task AddFolderAndScanAsync(string folderPath)
     {
         if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath)) return;
+        await LoadSavedLibraryAsync();
 
         if (!MonitoredFolders.Contains(folderPath, StringComparer.OrdinalIgnoreCase))
         {
@@ -70,6 +74,7 @@ public partial class LibraryService : ObservableObject
 
     public async Task RemoveFolderAsync(string folderPath)
     {
+        await LoadSavedLibraryAsync();
         MonitoredFolders.Remove(folderPath);
         await ScanAllFoldersAsync();
     }
@@ -109,6 +114,7 @@ public partial class LibraryService : ObservableObject
     {
         var paths = filePaths.Where(path => File.Exists(path) && SupportedExtensions.Contains(Path.GetExtension(path)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        await LoadSavedLibraryAsync();
         var existingByPath = Songs.GroupBy(song => song.FilePath, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
         var imported = await Task.Run(() => paths.Select(path =>
@@ -136,6 +142,7 @@ public partial class LibraryService : ObservableObject
 
     public async Task ScanAllFoldersAsync()
     {
+        await LoadSavedLibraryAsync();
         await _scanGate.WaitAsync();
         IsScanning = true;
         ScanStatus = "Scanning music library...";
@@ -147,12 +154,17 @@ public partial class LibraryService : ObservableObject
                 .GroupBy(s => s.FilePath, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
             var scannedSongs = new List<SongItem>();
+            var unreadFolders = new List<string>();
 
             await Task.Run(() =>
             {
                 foreach (var folder in folders)
                 {
-                    if (!Directory.Exists(folder)) continue;
+                    if (!Directory.Exists(folder))
+                    {
+                        unreadFolders.Add(folder);
+                        continue;
+                    }
 
                     try
                     {
@@ -175,10 +187,14 @@ public partial class LibraryService : ObservableObject
                     }
                     catch (Exception ex)
                     {
+                        unreadFolders.Add(folder);
                         System.Diagnostics.Debug.WriteLine($"Error scanning folder {folder}: {ex.Message}");
                     }
                 }
             });
+
+            // An unplugged drive must not remove its songs, because favorites are stored with them.
+            scannedSongs.AddRange(LibraryMerge.SongsOfUnreadFolders(Songs, scannedSongs, unreadFolders));
 
             // Keep favorites, ids and date added for files that were already in the library
             LibraryMerge.CarryOverUserState(Songs, scannedSongs);
@@ -341,6 +357,11 @@ public partial class LibraryService : ObservableObject
 
     public void SaveLibrary()
     {
+        if (!_loaded)
+        {
+            SaveError?.Invoke("The saved library could not be loaded, so changes are not saved");
+            return;
+        }
         try
         {
             if (!Directory.Exists(ConfigDir)) Directory.CreateDirectory(ConfigDir);
@@ -368,6 +389,7 @@ public partial class LibraryService : ObservableObject
     /// <summary>Cancels any pending debounced save and writes the latest library snapshot synchronously.</summary>
     public void Flush()
     {
+        if (!_loaded) return;
         try
         {
             _saveDebounce?.Cancel();
@@ -401,7 +423,10 @@ public partial class LibraryService : ObservableObject
         }
     }
 
-    public async Task LoadSavedLibraryAsync()
+    /// <summary>Loads the saved library once. Later calls wait for that same load.</summary>
+    public Task LoadSavedLibraryAsync() => _loadTask ??= LoadSavedLibraryCoreAsync();
+
+    private async Task LoadSavedLibraryCoreAsync()
     {
         try
         {
@@ -431,6 +456,7 @@ public partial class LibraryService : ObservableObject
                     MonitoredFolders.Add(musicPath);
                 }
             }
+            _loaded = true;
         }
         catch (Exception ex)
         {

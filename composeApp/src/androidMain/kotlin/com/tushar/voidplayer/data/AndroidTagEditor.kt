@@ -168,19 +168,33 @@ class AndroidTagEditor(private val context: Context) {
 
     private suspend fun <T> withTemporaryAudioFile(uri: Uri, extension: String, writeBack: Boolean, action: (File) -> T): T = withContext(Dispatchers.IO) {
         val temp = File.createTempFile("tag-edit-", ".$extension", context.cacheDir)
+        var keepTemp = false
         try {
             context.contentResolver.openInputStream(uri)?.use { input -> temp.outputStream().use(input::copyTo) }
                 ?: throw java.io.FileNotFoundException("Audio source is unavailable")
             val result = action(temp)
             if (writeBack) {
-                temp.inputStream().use { input ->
-                    context.contentResolver.openOutputStream(uri, "wt")?.use { output -> input.copyTo(output) }
-                        ?: throw java.io.FileNotFoundException("Audio source is not writable")
+                val recovered = File(context.getExternalFilesDir("recovered") ?: context.filesDir, temp.name)
+                try {
+                    SafeFileReplacer.replace(temp, recovered) {
+                        context.contentResolver.openOutputStream(uri, "wt")
+                            ?: throw java.io.FileNotFoundException("Audio source is not writable")
+                    }
+                } catch (error: SafeFileReplacer.DamagedOriginalException) {
+                    keepTemp = error.copy == temp
+                    withContext(Dispatchers.Main) {
+                        android.widget.Toast.makeText(
+                            context,
+                            "The song could not be saved. A good copy is in ${error.copy.absolutePath}",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    throw error
                 }
             }
             result
         } finally {
-            temp.delete()
+            if (!keepTemp) temp.delete()
         }
     }
 }

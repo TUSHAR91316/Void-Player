@@ -46,6 +46,13 @@ Two user-initiated network features are available in the full distribution:
 
 You can keep both features disabled and use the player without network traffic.
 
+### Listen Together (Local Network Sync)
+- **Off by default**: Void Player opens no listening ports unless you start or join a Listen Together session.
+- **Local network only**: Discovery (`_voidplayer._tcp`), encrypted audio transfer, and clock sync operate strictly over your local Wi-Fi/LAN. Nothing is sent to the internet or any relay server.
+- **Approval required**: New devices must be approved by comparing a 6-digit numeric code on both screens.
+- **Session visibility**: While hosting, your chosen session name is advertised over mDNS. Track titles are not broadcast in mDNS TXT records.
+- **Temporary cache**: Tracks received by a listener are deleted when the session ends unless you opt into keeping them for faster rejoin.
+
 ---
 
 ## 5. Third-Party Services & Advertising

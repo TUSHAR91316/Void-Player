@@ -56,12 +56,87 @@ public sealed partial class MainWindow : Window
             {
                 page.ViewModel.Player.PropertyChanged -= OnPlayerPropertyChanged;
                 page.ViewModel.Player.PropertyChanged += OnPlayerPropertyChanged;
+                page.ViewModel.Library.SaveError -= OnLibrarySaveError;
+                page.ViewModel.Library.SaveError += OnLibrarySaveError;
+                page.ViewModel.ListenTogether.Changed -= OnSyncChanged;
+                page.ViewModel.ListenTogether.Changed += OnSyncChanged;
                 RefreshTransportState(page.ViewModel);
                 ProcessActivatedFiles();
             }
         };
         Closed += OnClosed;
     }
+
+    private Microsoft.UI.Xaml.Controls.ContentDialog? _syncDialog;
+    private object? _syncDialogFor;
+
+    private void OnSyncChanged() => DispatcherQueue.TryEnqueue(ShowSyncDialog);
+
+    /// <summary>Asks about a device that wants to join, or shows the number to compare. Works on every page.</summary>
+    private async void ShowSyncDialog()
+    {
+        if (RootFrame.Content is not MainPage page) return;
+        var sync = page.ViewModel.ListenTogether;
+        var join = sync.PendingJoin;
+        object? wanted = (object?)join ?? sync.ListenerCode;
+        if (Equals(wanted, _syncDialogFor)) return;
+        if (_syncDialog != null)
+        {
+            _syncDialog.Hide(); // Its end below opens the next one.
+            return;
+        }
+        if (wanted == null) return;
+
+        var text = new Microsoft.UI.Xaml.Controls.StackPanel { Spacing = 12 };
+        text.Children.Add(new Microsoft.UI.Xaml.Controls.TextBlock { Text = "Check that both screens show the same number:", TextWrapping = TextWrapping.Wrap });
+        text.Children.Add(new Microsoft.UI.Xaml.Controls.TextBlock { Text = join?.Code ?? sync.ListenerCode, FontSize = 36, IsTextSelectionEnabled = true });
+        _syncDialog = new Microsoft.UI.Xaml.Controls.ContentDialog
+        {
+            Title = join != null ? $"{join.DeviceName} wants to join" : "Joining",
+            Content = text,
+            PrimaryButtonText = join != null ? "Allow" : "",
+            CloseButtonText = join != null ? "Deny" : "Cancel",
+            XamlRoot = RootFrame.XamlRoot
+        };
+        _syncDialogFor = wanted;
+        try
+        {
+            var result = await _syncDialog.ShowAsync();
+            bool stillWanted = Equals(wanted, (object?)sync.PendingJoin ?? sync.ListenerCode);
+            if (join != null && stillWanted) sync.Answer(join, result == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary);
+            else if (join == null && stillWanted) sync.Stop();
+        }
+        catch (Exception)
+        {
+            await System.Threading.Tasks.Task.Delay(1_000); // Another dialog is open. Try again after it.
+        }
+        _syncDialog = null;
+        _syncDialogFor = null;
+        ShowSyncDialog();
+    }
+
+    private bool _saveErrorShown;
+
+    /// <summary>Shown once per run, because every later change would report it again.</summary>
+    private void OnLibrarySaveError(string message) => DispatcherQueue.TryEnqueue(async () =>
+    {
+        if (_saveErrorShown) return;
+        _saveErrorShown = true;
+        try
+        {
+            await new Microsoft.UI.Xaml.Controls.ContentDialog
+            {
+                Title = "Library not saved",
+                Content = message,
+                CloseButtonText = "OK",
+                XamlRoot = RootFrame.XamlRoot
+            }.ShowAsync();
+        }
+        catch (Exception)
+        {
+            _saveErrorShown = false; // Another dialog was open; the next failed save tries again.
+        }
+    });
 
     public void QueueFileActivation(IEnumerable<string> paths)
     {

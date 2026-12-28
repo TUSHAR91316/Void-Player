@@ -73,11 +73,12 @@ Void Player runs a local Small Machine Learning (SML) scoring engine on your dev
 - **ReplayGain & Auto-vibe EQ**: Read-only `REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_ALBUM_GAIN` volume scaling (`Off`, `Track`, `Album`) and opt-in Auto-vibe EQ matched to track mood categories.
 - **Codec Inspector**: Reads measured sample rate, bit depth, bitrate, and container format from `MediaExtractor`, `jaudiotagger`, and `TagLibSharp`.
 - **Lyrics**: Loads sibling `.lrc` files and embedded `USLT` / `LYRICS` tags offline, with an opt-in LRCLIB lookup (off by default) cached to `lyrics_cache/`.
+- **Listen Together (v2.8)**: Play the same song in sync across devices on the same Wi-Fi using ephemeral ECDH P-256 + 6-digit numeric comparison pairing, AES-256-GCM encrypted LAN file transfer, and NTP-style monotonic clock synchronization with a ±2% rate nudge loop.
 
 ### Desktop Platforms
 
-- **Windows (WinUI 3)**: Native .NET 10 / Windows App SDK 2.7 desktop app (`desktop-winui`) with Mica backdrops, collapsible navigation rail, media keys / Windows media flyout, file activation, Graphite & Classic themes, and SQLite FTS5 storage (`voidplayer_v2.db`). Available on the Microsoft Store and as a self-contained x64 `.msi` installer on GitHub Releases.
-- **Linux (v2.6 on `v2`)**: Compose Multiplatform Desktop (`desktopMain`) using `vlcj` (`libvlc`) on a single-thread player dispatcher, `jaudiotagger`, SQLite FTS5 (`sqlite-jdbc`), XDG Base Directory paths, keyboard shortcuts, and MPRIS2 + single-instance D-Bus integration.
+- **Windows (WinUI 3)**: Native .NET 10 / Windows App SDK 2.7 desktop app (`desktop-winui`) with Mica backdrops, collapsible navigation rail, media keys / Windows media flyout, file activation, Graphite & Classic themes, and SQLite storage (`voidplayer_v2.db`). Available on the Microsoft Store and as a self-contained x64 `.msi` installer on GitHub Releases.
+- **Linux (v2.6 on `v2`)**: Compose Multiplatform Desktop (`desktopMain`) using `vlcj` (`libvlc`) on a single-thread player dispatcher, `jaudiotagger`, SQLite (`sqlite-jdbc`), XDG Base Directory paths, keyboard shortcuts, and MPRIS2 + single-instance D-Bus integration.
 
 ---
 
@@ -89,7 +90,7 @@ Void Player runs a local Small Machine Learning (SML) scoring engine on your dev
 | UI Framework | Compose Multiplatform 1.13 (M3) | WinUI 3 / Windows App SDK 2.7 | Compose Multiplatform 1.13 (M3) |
 | Audio Engine | Media3 / ExoPlayer 1.11 | LibVLCSharp.WinUI 3.10 | vlcj 4.8 (`libvlc`) |
 | DSP & ReplayGain | Android AudioFX + ReplayGain | LibVLC EQ/Compressor + ReplayGain | LibVLC 10-band EQ + ReplayGain |
-| Storage | SQLite + FTS4 (`VoidDatabaseHelper`) | SQLite + FTS5 (`Microsoft.Data.Sqlite`) | SQLite + FTS5 (`sqlite-jdbc`) |
+| Storage | SQLite (`VoidDatabaseHelper`) | SQLite (`Microsoft.Data.Sqlite`) | SQLite (`sqlite-jdbc`) |
 | Metadata | `MediaMetadataRetriever` / `jaudiotagger` | `TagLibSharp` | `jaudiotagger` |
 | System Controls | Media3 `MediaSession` | Windows SMTC | MPRIS2 over D-Bus (`dbus-java`) |
 | Target OS | Android 16+ (SDK 37) | Windows 11 (SDK 10.0.26100.0) | Linux desktop |
@@ -141,7 +142,7 @@ Void-Player/
 │       ├── commonMain/        # Shared Compose UI, AudioPlayer contract, LibraryStore, SML, M3U, DSP
 │       ├── jvmShared/         # Shared JVM HTTP (LRCLIB, GitHub release check) & jaudiotagger codec
 │       ├── androidMain/       # Media3 ExoPlayer, MediaSession, AudioFX, VoidDatabaseHelper, SAF
-│       ├── desktopMain/       # Linux Compose Desktop, VlcAudioPlayer, SQLite FTS5, MPRIS2, XDG
+│       ├── desktopMain/       # Linux Compose Desktop, VlcAudioPlayer, SQLite, MPRIS2, XDG
 │       ├── commonTest/        # Cross-platform Kotlin domain & benchmark tests
 │       └── desktopTest/       # Linux VlcAudioPlayer & SQLite/repository tests
 ├── desktop-winui/             # Native WinUI 3 Desktop App (.NET 10 / Windows App SDK)

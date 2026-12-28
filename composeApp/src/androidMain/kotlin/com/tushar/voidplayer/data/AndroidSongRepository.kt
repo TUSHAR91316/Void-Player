@@ -15,7 +15,10 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import org.json.JSONObject
 
-class AndroidSongRepository(private val context: Context) : SongRepository {
+class AndroidSongRepository(
+    private val context: Context,
+    private val onSongLinksMoved: () -> Unit = {}
+) : SongRepository {
 
     private data class SafAudioFile(
         val uri: android.net.Uri,
@@ -58,6 +61,7 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
     }
     private val tagCacheLock = Any()
     private val tagCache by lazy { loadTagCache() }
+    private val unsavedTagKeys = HashSet<String>()
     private val tagEditor by lazy { AndroidTagEditor(context) }
     private val favoritesLock = Any()
 
@@ -142,7 +146,6 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
     override suspend fun getSongs(): List<Song> = withContext(Dispatchers.IO) {
         val mediaFiles = mutableListOf<MediaStoreFile>()
         val modifiedColumnName = MediaStore.Audio.Media.DATE_MODIFIED
-        val favIds = getFavoriteIds()
         val projectionList = mutableListOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
@@ -212,7 +215,6 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
                             duration = duration,
                             uri = contentUri.toString(),
                             coverArt = null,
-                            isFavorite = favIds.contains(id.toString()),
                             genre = genre,
                             bpm = 0,
                             acousticEnergy = energy,
@@ -224,13 +226,22 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
         } catch (e: Exception) {
             android.util.Log.e("VoidPlayer", "Error querying MediaStore", e)
         }
+        val files = mediaFiles.mapNotNull { file ->
+            file.path?.let { file.song.id to SongFile(it, file.song.duration) }
+        }.toMap()
+        runCatching {
+            if (db.reconcileSongLinks(files) { path -> stableSafId("parked:$path") }) onSongLinksMoved()
+        }.onFailure { android.util.Log.e("VoidPlayer", "Could not check song links after the scan", it) }
+        // Read after the check above, because it can move a favorite to another ID.
+        val favIds = db.getFavoriteIds()
         val songs = coroutineScope {
             mediaFiles.chunked(15).flatMap { batch ->
-                batch.map { file -> async(Dispatchers.IO) { readMediaStoreTags(file) } }
-                    .map { it.await() }
+                batch.map { file ->
+                    async(Dispatchers.IO) { readMediaStoreTags(file).copy(isFavorite = file.song.id in favIds) }
+                }.map { it.await() }
             }
         }
-        persistTagCache()
+        persistTagCache(songs.map { "media:${it.id}" }, prefix = "media:")
         runCatching { db.replaceSongsSnapshot(songs) }
         songs
     }
@@ -268,7 +279,7 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
                 }.map { it.await() }
             }
         }
-        persistTagCache()
+        persistTagCache(songs.map { "saf:${it.id}" }, prefix = "saf:")
         runCatching { db.replaceSongsSnapshot(songs) }
         songs
     }
@@ -388,10 +399,7 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
 
     private fun putCachedTags(key: String, tags: CachedTags) = synchronized(tagCacheLock) {
         tagCache[key] = tags
-        if (tagCache.size > 5000) {
-            val oldest = tagCache.minByOrNull { it.value.modified }?.key
-            if (oldest != null && oldest != key) tagCache.remove(oldest)
-        }
+        unsavedTagKeys.add(key)
     }
 
     private fun loadTagCache(): MutableMap<String, CachedTags> = synchronized(tagCacheLock) {
@@ -409,9 +417,20 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
         result
     }
 
-    private fun persistTagCache() {
-        val snapshot = synchronized(tagCacheLock) { tagCache.toMap() }
-        val entries = snapshot.entries.toList().takeLast(5000).map { (key, value) ->
+    /** Saves tags read in this scan and forgets songs of the same source that are gone. */
+    private fun persistTagCache(scannedKeys: List<String>, prefix: String) {
+        // An empty scan can be a failed one, so it must not clear the cache.
+        if (scannedKeys.isEmpty()) return
+        val scanned = scannedKeys.toHashSet()
+        val gone: List<String>
+        val unsaved: Map<String, CachedTags>
+        synchronized(tagCacheLock) {
+            gone = tagCache.keys.filter { it.startsWith(prefix) && it !in scanned }
+            tagCache.keys.removeAll(gone.toSet())
+            unsaved = unsavedTagKeys.mapNotNull { key -> tagCache[key]?.let { key to it } }.toMap()
+            unsavedTagKeys.clear()
+        }
+        val entries = unsaved.map { (key, value) ->
             LegacyTagEntry(
                 key = key,
                 modified = value.modified,
@@ -427,6 +446,7 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
             )
         }
         runCatching { db.saveTagEntries(entries) }
+        runCatching { db.removeTagEntries(gone) }
     }
 
     /** SAF IDs are negative SHA-256-derived values, separate from positive MediaStore IDs. */
@@ -559,7 +579,7 @@ class AndroidSongRepository(private val context: Context) : SongRepository {
         if (saved) {
             val cacheKey = if (song.id < 0L) "saf:${song.id}" else "media:${song.id}"
             synchronized(tagCacheLock) { tagCache.remove(cacheKey) }
-            persistTagCache()
+            runCatching { db.removeTagEntries(listOf(cacheKey)) }
             // Keep lyrics cache consistent with tag edits so edited embedded lyrics are not masked (BUG-A2).
             val cachedLrc = java.io.File(lyricsCacheDir, "${song.id}.lrc")
             if (edits.lyrics.isNotBlank()) {

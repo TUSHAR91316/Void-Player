@@ -138,7 +138,7 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
     {
         try
         {
-            _mediaPlayer.SetRate((float)Math.Clamp(value, 0.25, 2.0));
+            ApplyRate();
         }
         catch (Exception ex)
         {
@@ -169,6 +169,7 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
         AudioPipelineStatus = "WASAPI requested | Native 64-bit";
         AudioOutputDeviceStatus = "Windows default device";
 
+        _mediaPlayer.TimeChanged += (_, e) => SetTimeBase(e.Time);
         _mediaPlayer.EndReached += OnMediaEnded;
         _mediaPlayer.EncounteredError += OnMediaFailed;
 
@@ -237,6 +238,7 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
 
     public void RestorePlayback(IEnumerable<SongItem> songs, string? currentSongId, long positionMs)
     {
+        EndFollowMode();
         var restoredQueue = songs.ToArray();
         if (restoredQueue.Length == 0) return;
         var startSong = restoredQueue.FirstOrDefault(song => string.Equals(song.Id, currentSongId, StringComparison.Ordinal))
@@ -254,6 +256,7 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
 
     public void Stop()
     {
+        EndFollowMode();
         _restorePending = false;
         StopCurrentMedia();
         IsPlaying = false;
@@ -307,6 +310,7 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
     {
         if (CurrentIndex < 0 || CurrentIndex >= Queue.Count) return;
 
+        EndFollowMode(); // Playing a song of one's own ends following a host.
         var song = Queue[CurrentIndex];
         CurrentSong = song;
         IsPlaying = false;
@@ -337,7 +341,8 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
             PlaybackError = null;
             RememberPlayed(song);
             RecordPlay(song);
-            _mediaPlayer.SetRate((float)PlaybackRate);
+            SetTimeBase((long)(startAt ?? TimeSpan.Zero).TotalMilliseconds);
+            _mediaPlayer.SetRate(EffectiveRate);
             ApplyPlayerVolume();
             ApplyAutoVibeEq(song);
             ApplyEqualizer();
@@ -425,18 +430,16 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
     public void SetPlaybackRate(double rate)
     {
         PlaybackRate = Math.Clamp(rate, 0.25, 2.0);
-        try
-        {
-            _mediaPlayer.SetRate((float)PlaybackRate);
-        }
-        catch (Exception ex)
-        {
-            App.WriteCrashLog($"AudioPlayerService.SetPlaybackRate failed: {ex.Message}");
-        }
     }
 
     public void TogglePlayPause()
     {
+        if (_following)
+        {
+            StopFollowing(); // The host decides about play and pause, so pausing here means leaving.
+            return;
+        }
+
         if (_restorePending)
         {
             _restorePending = false;
@@ -453,18 +456,20 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
 
         if (IsPlaying)
         {
+            SetTimeBase(LivePositionMs);
             _mediaPlayer.Pause();
             IsPlaying = false;
         }
         else
         {
+            SetTimeBase(LivePositionMs);
             IsPlaying = _mediaPlayer.Play();
         }
     }
 
     public void Next()
     {
-        if (Queue.Count == 0) return;
+        if (Queue.Count == 0 || _following) return;
         if (!_advancingAfterNaturalEnd && RepeatMode != RepeatMode.One && CurrentSong != null && CurrentPosition.TotalSeconds < 30)
             RecordListeningEvent(CurrentSong.Id, skip: true);
 
@@ -528,7 +533,7 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
 
     public void Previous()
     {
-        if (Queue.Count == 0) return;
+        if (Queue.Count == 0 || _following) return;
 
         // If played more than 3 seconds, restart current track
         if (CurrentPosition.TotalSeconds > 3)
@@ -555,10 +560,12 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
 
     public void Seek(TimeSpan position)
     {
+        if (_following) return;
         try
         {
             _mediaPlayer.Time = (long)Math.Max(0, position.TotalMilliseconds);
             CurrentPosition = position;
+            SetTimeBase((long)Math.Max(0, position.TotalMilliseconds));
         }
         catch (Exception ex)
         {
@@ -634,7 +641,7 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
 
     partial void OnIsNormalizationEnabledChanged(bool value)
     {
-        if (CurrentSong == null) return;
+        if (CurrentSong == null || _following) return;
         var wasPlaying = IsPlaying;
         var position = CurrentPosition;
         PlayCurrentIndex();
@@ -680,16 +687,16 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
     public void ToggleShuffle()
     {
         IsShuffle = !IsShuffle;
+        var own = _following ? _resumeSong : CurrentSong;
         if (IsShuffle)
         {
-            ApplyShuffle(CurrentSong);
+            ApplyShuffle(own);
         }
         else
         {
             // Restore original queue order
-            var curr = CurrentSong;
             Queue.ReplaceAll(_originalQueue.ToList());
-            CurrentIndex = curr != null ? Queue.IndexOf(curr) : -1;
+            CurrentIndex = own != null ? Queue.IndexOf(own) : -1;
         }
     }
 
@@ -731,6 +738,11 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
     {
         _dispatcherQueue?.TryEnqueue(() =>
         {
+            if (_following)
+            {
+                IsPlaying = false; // The host sends its next song.
+                return;
+            }
             if (CurrentSong != null) RecordListeningEvent(CurrentSong.Id, completion: true);
             _advancingAfterNaturalEnd = true;
             try { Next(); }
@@ -744,6 +756,12 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
         System.Diagnostics.Debug.WriteLine("LibVLC reported a playback error.");
         _dispatcherQueue?.TryEnqueue(() =>
         {
+            if (_following)
+            {
+                PlaybackError = $"Unable to decode: {CurrentSong?.Title}";
+                IsPlaying = false;
+                return;
+            }
             AdvanceAfterFailure($"Unable to decode: {CurrentSong?.Title ?? "audio file"}");
         });
     }
@@ -764,6 +782,7 @@ public partial class AudioPlayerService : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        EndFollowMode(); // A session that ends after this must not touch the closed player.
         _positionTimer.Dispose();
         _mediaPlayer.EndReached -= OnMediaEnded;
         _mediaPlayer.EncounteredError -= OnMediaFailed;
