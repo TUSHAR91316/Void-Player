@@ -18,7 +18,7 @@ Notable changes to Void Player are recorded here. This file covers source change
 - Windows: songs on an unplugged or unreachable drive stay in the library after a scan.
 - Windows: listening stats no longer go back to older numbers at startup.
 - Windows: a message now appears when the library cannot be saved.
-- Linux: fixed a crash at startup.
+- Linux: the packaged app starts again. It closed at once because parts of the Java runtime were missing, and then crashed while drawing its window.
 - Linux: "Play next" no longer makes the queue repeat songs.
 - Linux: rescans read only changed files, watch every chosen folder, and also run at startup.
 - Linux: theme, equalizer and lyrics settings no longer reset at random.
