@@ -87,6 +87,8 @@ compose.desktop {
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb,
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.AppImage
             )
+            // From the suggestRuntimeModules task. Without them the packaged app closes at start.
+            modules("java.instrument", "java.sql", "jdk.security.auth", "jdk.unsupported")
             packageName = "void-player"
             packageVersion = linuxVersion
             description = "Void Player - Hi-Fi Audio Experience"
