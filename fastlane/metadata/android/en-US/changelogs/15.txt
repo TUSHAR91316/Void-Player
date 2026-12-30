@@ -1,0 +1,5 @@
+- Listen Together stays in sync after a slow network reply.
+- Listen Together no longer freezes when a device loses its Wi-Fi.
+- Better sync while the screen is off.
+- The host sees the real name of each connected device.
+- Removed the "Show song in join list" switch, which had no use.

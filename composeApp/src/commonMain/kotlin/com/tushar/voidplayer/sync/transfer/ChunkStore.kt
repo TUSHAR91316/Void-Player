@@ -35,45 +35,7 @@ class ChunkStore(val contentKey: String, val totalSizeBytes: Long) {
         receivedRanges.sumOf { it.last - it.first + 1L }
     }
 
-    fun contiguousBytesFrom(startOffset: Long = 0L): Long = synchronized(lock) {
-        var cursor = startOffset.coerceAtLeast(0L)
-        for (r in receivedRanges) {
-            if (r.last < cursor) continue
-            if (r.first > cursor) break
-            cursor = r.last + 1L
-        }
-        (cursor - startOffset.coerceAtLeast(0L)).coerceAtLeast(0L)
-    }
-
     fun isComplete(): Boolean = bytesHave() >= totalSizeBytes
-
-    fun hasRange(offset: Long, length: Int): Boolean = contiguousBytesFrom(offset) >= length.toLong()
-
-    fun missingChunks(
-        fromOffset: Long = 0L,
-        maxCount: Int = 8,
-        chunkBytes: Int = SyncProtocol.MAX_CHUNK_BYTES
-    ): List<Pair<Long, Int>> = synchronized(lock) {
-        if (totalSizeBytes == 0L || maxCount <= 0) return emptyList()
-        val result = ArrayList<Pair<Long, Int>>(maxCount)
-        var cursor = fromOffset.coerceIn(0L, totalSizeBytes)
-        for (r in receivedRanges) {
-            if (result.size >= maxCount) break
-            if (r.last < cursor) continue
-            while (cursor < r.first && result.size < maxCount) {
-                val len = minOf(chunkBytes.toLong(), r.first - cursor).toInt()
-                result += cursor to len
-                cursor += len
-            }
-            if (cursor <= r.last) cursor = r.last + 1L
-        }
-        while (cursor < totalSizeBytes && result.size < maxCount) {
-            val len = minOf(chunkBytes.toLong(), totalSizeBytes - cursor).toInt()
-            result += cursor to len
-            cursor += len
-        }
-        result
-    }
 
     private fun mergeRanges() {
         if (receivedRanges.size <= 1) return

@@ -31,16 +31,12 @@ object SyncHandshake {
         conn: SyncConnection,
         sessionName: String,
         isPlaying: Boolean,
-        currentSongTitle: String?,
         onApprovalRequired: (PendingPairApproval) -> Unit,
         approvalTimeoutSec: Long = 60L
     ): Pair<String, SyncCrypto.SessionKeys>? {
         val hello = conn.receive() as? SyncMessage.Hello ?: return null
-        if (hello.protoVersion != SyncProtocol.PROTO_VERSION) {
-            conn.send(SyncMessage.HelloAck(SyncProtocol.PROTO_VERSION, sessionName, isPlaying, currentSongTitle))
-            return null
-        }
-        conn.send(SyncMessage.HelloAck(SyncProtocol.PROTO_VERSION, sessionName, isPlaying, currentSongTitle))
+        conn.send(SyncMessage.HelloAck(SyncProtocol.PROTO_VERSION, sessionName, isPlaying))
+        if (hello.protoVersion != SyncProtocol.PROTO_VERSION) return null
 
         val init = conn.receive() as? SyncMessage.KeyExchangeInit ?: return null
         val hostPair = SyncCrypto.generateEphemeralKeyPair()
@@ -153,17 +149,6 @@ class DiskChunkCache(
         }
         target.setLastModified(System.currentTimeMillis())
         enforceLruLimit(exclude = target)
-    }
-
-    fun readChunk(contentKey: String, offset: Long, length: Int): ByteArray {
-        val target = fileFor(contentKey)
-        RandomAccessFile(target, "r").use { raf ->
-            raf.seek(offset)
-            val avail = minOf(length.toLong(), (raf.length() - offset).coerceAtLeast(0L)).toInt()
-            val buf = ByteArray(avail)
-            raf.readFully(buf)
-            return buf
-        }
     }
 
     fun clearAll() {

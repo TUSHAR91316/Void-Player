@@ -89,8 +89,7 @@ public sealed class SqliteLibraryStore : IDisposable
                     rg_track REAL,
                     rg_album REAL,
                     is_favorite INTEGER NOT NULL,
-                    codec_json TEXT NOT NULL,
-                    content_key TEXT NOT NULL DEFAULT ''
+                    codec_json TEXT NOT NULL
                 );
                 DROP TABLE IF EXISTS songs_fts;
                 CREATE TABLE IF NOT EXISTS listening_stats (
@@ -107,54 +106,6 @@ public sealed class SqliteLibraryStore : IDisposable
                 );
                 """;
             cmd.ExecuteNonQuery();
-
-            try
-            {
-                using var alter = _persistentConnection.CreateCommand();
-                alter.CommandText = "ALTER TABLE songs ADD COLUMN content_key TEXT NOT NULL DEFAULT '';";
-                alter.ExecuteNonQuery();
-            }
-            catch (SqliteException) { }
-
-            using var idxCmd = _persistentConnection.CreateCommand();
-            idxCmd.CommandText = "CREATE INDEX IF NOT EXISTS idx_songs_content_key ON songs(content_key);";
-            idxCmd.ExecuteNonQuery();
-        }
-    }
-
-    public string? GetContentKey(string songId)
-    {
-        lock (_gate)
-        {
-            using var cmd = _persistentConnection.CreateCommand();
-            cmd.CommandText = "SELECT content_key FROM songs WHERE id = $id LIMIT 1;";
-            cmd.Parameters.AddWithValue("$id", songId);
-            string? val = cmd.ExecuteScalar()?.ToString();
-            return string.IsNullOrWhiteSpace(val) ? null : val;
-        }
-    }
-
-    public void SetContentKey(string songId, string contentKey)
-    {
-        lock (_gate)
-        {
-            using var cmd = _persistentConnection.CreateCommand();
-            cmd.CommandText = "UPDATE songs SET content_key = $ck WHERE id = $id;";
-            cmd.Parameters.AddWithValue("$ck", contentKey);
-            cmd.Parameters.AddWithValue("$id", songId);
-            cmd.ExecuteNonQuery();
-        }
-    }
-
-    public string? FindFilePathByContentKey(string contentKey)
-    {
-        if (string.IsNullOrWhiteSpace(contentKey)) return null;
-        lock (_gate)
-        {
-            using var cmd = _persistentConnection.CreateCommand();
-            cmd.CommandText = "SELECT file_path FROM songs WHERE content_key = $ck LIMIT 1;";
-            cmd.Parameters.AddWithValue("$ck", contentKey);
-            return cmd.ExecuteScalar()?.ToString();
         }
     }
 

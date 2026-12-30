@@ -76,7 +76,7 @@ kotlin {
 }
 
 // The only place that holds the Linux app version. DesktopBuildInfo reads it at run time.
-val linuxVersion = "2.8.0"
+val linuxVersion = "2.8.1"
 
 compose.desktop {
     application {

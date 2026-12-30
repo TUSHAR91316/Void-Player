@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 class ChunkStoreTest {
 
     @Test
-    fun tracksOutOfOrderChunksAndReportsMissingRanges() {
+    fun isCompleteOnlyOnceEveryPartArrived() {
         val store = ChunkStore("abc", totalSizeBytes = 200_000L)
         assertFalse(store.isComplete())
         assertEquals(0L, store.bytesHave())
@@ -18,22 +18,14 @@ class ChunkStoreTest {
         // Receive middle chunk first
         store.markReceived(65_536L, 65_536)
         assertEquals(65_536L, store.bytesHave())
-        assertEquals(0L, store.contiguousBytesFrom(0L))
-
-        val missing = store.missingChunks(fromOffset = 0L, maxCount = 4, chunkBytes = 65_536)
-        assertEquals(
-            listOf(0L to 65_536, 131_072L to 65_536, 196_608L to 3_392),
-            missing
-        )
 
         // Fill start and end
         store.markReceived(0L, 65_536)
-        assertEquals(131_072L, store.contiguousBytesFrom(0L))
         store.markReceived(131_072L, 65_536)
+        assertFalse(store.isComplete())
         store.markReceived(196_608L, 3_392)
         assertTrue(store.isComplete())
         assertEquals(200_000L, store.bytesHave())
-        assertTrue(store.missingChunks().isEmpty())
     }
 
     @Test

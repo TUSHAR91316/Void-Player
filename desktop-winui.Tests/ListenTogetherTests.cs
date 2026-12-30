@@ -110,6 +110,55 @@ public sealed class ListenTogetherTests : IDisposable
     }
 
     [Fact]
+    public async Task DeviceThatStopsReadingDoesNotHoldUpTheOthers()
+    {
+        var hostPlayer = new FakePlayer { Queue = [Song(1, 100_000)] };
+        var listenerPlayer = new FakePlayer();
+        using var host = Device("host", hostPlayer);
+        using var listener = Device("listener", listenerPlayer);
+        hostPlayer.Play();
+        host.StartHost();
+
+        using var stuck = SyncConnection.Connect("127.0.0.1", host.HostPort);
+        var requests = Task.Run(() =>
+        {
+            SyncHandshake.Listener(stuck, "test", "stuck", _ => { });
+            while (stuck.Receive() is not SyncMessage.TrackOffer) { }
+            for (int i = 0; i < 400; i++) stuck.Send(new SyncMessage.ChunkRequest(1, 0, SyncProtocolConstants.MaxChunkBytes));
+        });
+        await WaitFor("stuck device", () => host.PendingJoin != null);
+        host.Answer(host.PendingJoin!, true);
+        await requests;
+        await Task.Delay(1_000); // The host fills the network buffers and then waits.
+
+        listener.Join("127.0.0.1", host.HostPort);
+        await WaitFor("request", () => host.PendingJoin != null);
+        host.Answer(host.PendingJoin!, true);
+        await WaitFor("following", () => listenerPlayer.Playing);
+        hostPlayer.PauseFollowing();
+        await WaitFor("pause", () => !listenerPlayer.Playing);
+    }
+
+    [Fact]
+    public void LateClockReplyDoesNotShiftTheNextOnes()
+    {
+        int port;
+        using (var free = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0))) port = ((IPEndPoint)free.Client.LocalEndPoint!).Port;
+        using var host = new UdpClock(IPAddress.Loopback, port);
+        using var listener = new UdpClock(IPAddress.Loopback, 0);
+        byte[] key = new byte[32];
+        var address = new IPEndPoint(IPAddress.Loopback, port);
+
+        listener.SendPing(address, key);
+        long secondPing = SyncClock.NowNanos;
+        listener.SendPing(address, key);
+        host.RespondOnce(_ => key);
+        host.RespondOnce(_ => key);
+
+        Assert.True(listener.ReceivePong(key)!.Value.T1LocalSendNanos >= secondPing);
+    }
+
+    [Fact]
     public async Task DeniedDeviceGetsNothing()
     {
         var hostPlayer = new FakePlayer { Queue = [Song(1, 1_000)] };

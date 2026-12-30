@@ -4,7 +4,6 @@ import com.tushar.voidplayer.model.Song
 import com.tushar.voidplayer.player.AudioPlayer
 import com.tushar.voidplayer.sync.clock.ClockSample
 import com.tushar.voidplayer.sync.clock.ClockSync
-import com.tushar.voidplayer.sync.crypto.RememberedDevicesStore
 import com.tushar.voidplayer.sync.crypto.SyncCrypto
 import com.tushar.voidplayer.sync.net.SyncConnection
 import com.tushar.voidplayer.sync.net.SyncServer
@@ -45,6 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.math.abs
 
 /**
  * Shared JVM/Android Listen Together session coordinator (§2, §3, §8, §9).
@@ -89,7 +89,6 @@ class ListenTogetherManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncPlayer = player as? SyncablePlayer
     private val diskCache = DiskChunkCache(File(syncDataDir, "cache"))
-    private val rememberedStore = RememberedDevicesStore(File(syncDataDir, "remembered_devices.tsv"))
 
     private val _role = MutableStateFlow(SyncRole.OFF)
     override val role: StateFlow<SyncRole> = _role.asStateFlow()
@@ -121,14 +120,8 @@ class ListenTogetherManager(
     private val _outputDelayMs = MutableStateFlow(0)
     override val outputDelayMs: StateFlow<Int> = _outputDelayMs.asStateFlow()
 
-    private val _showSongInJoinList = MutableStateFlow(false)
-    override val showSongInJoinList: StateFlow<Boolean> = _showSongInJoinList.asStateFlow()
-
     private val _keepReceivedSongs = MutableStateFlow(false)
     override val keepReceivedSongs: StateFlow<Boolean> = _keepReceivedSongs.asStateFlow()
-
-    private val _rememberedDevices = MutableStateFlow(loadRememberedUi())
-    override val rememberedDevices: StateFlow<List<RememberedDeviceUi>> = _rememberedDevices.asStateFlow()
 
     private val _telemetryHistory = MutableStateFlow<List<SyncTelemetryPoint>>(emptyList())
     override val telemetryHistory: StateFlow<List<SyncTelemetryPoint>> = _telemetryHistory.asStateFlow()
@@ -138,20 +131,12 @@ class ListenTogetherManager(
     private var clockChannel: UdpClockChannel? = null
     private var hostAcceptJob: Job? = null
     private var hostClockJob: Job? = null
-    private var hostStateLoopJob: Job? = null
     private var listenerJob: Job? = null
     @Volatile private var listenerConn: SyncConnection? = null
     /** Tells a session that ends late that a newer one already owns the UI state. */
     private val sessionCounter = AtomicInteger()
 
-    private data class ConnectedListener(
-        val id: String,
-        val deviceName: String,
-        val platform: String,
-        val conn: SyncConnection,
-        val keys: SyncCrypto.SessionKeys,
-        var status: SyncDeviceStatus
-    )
+    private class ConnectedListener(val conn: SyncConnection, @Volatile var status: SyncDeviceStatus)
 
     /** Devices waiting for approval, oldest first. The UI shows one at a time. */
     private val waitingJoins = ArrayList<PendingJoinPrompt>()
@@ -205,41 +190,20 @@ class ListenTogetherManager(
                 launch { handleHostClient(srv, conn) }
             }
         }
-
-        hostStateLoopJob = scope.launch {
-            var sentTrack: Long? = null
-            var sentPlaying = false
-            var tick = 0
-            while (isActive) {
-                delay(HOST_TICK_MS)
-                val track = player.currentSong.value?.id
-                val playing = player.isPlaying.value
-                if (track != sentTrack) {
-                    queueVersion.incrementAndGet()
-                    listeners.values.forEach { runCatching { sendCurrentTrack(it.conn) } }
-                } else if (playing != sentPlaying || ++tick % HOST_TICKS_PER_STATE == 0) {
-                    // The regular state also carries seeks and speed changes.
-                    broadcastCurrentState()
-                }
-                sentTrack = track
-                sentPlaying = playing
-            }
-        }
     }
 
     private suspend fun handleHostClient(srv: SyncServer, conn: SyncConnection) {
         var listenerId: String? = null
         var clockKey: ByteArray? = null
         var prompt: PendingJoinPrompt? = null
+        var updates: Job? = null
         val remoteIp = conn.remoteAddress
         val ipStr = remoteIp?.hostAddress.orEmpty()
         try {
-            val songTitle = if (_showSongInJoinList.value) player.currentSong.value?.title else null
             val handshake = SyncHandshake.performHostHandshake(
                 conn = conn,
                 sessionName = _sessionName.value,
                 isPlaying = player.isPlaying.value,
-                currentSongTitle = songTitle,
                 onApprovalRequired = { pending ->
                     val waiting = PendingJoinPrompt(
                         deviceName = pending.deviceName,
@@ -264,11 +228,10 @@ class ListenTogetherManager(
             clockKey = keys.keyClock
             if (remoteIp != null) clockKeysByIp[remoteIp] = keys.keyClock
 
-            val initialStatus = SyncDeviceStatus(id, "Listener", "unknown", "Syncing", 0f, 0f, 0)
-            listeners[id] = ConnectedListener(id, "Listener", "unknown", conn, keys, initialStatus)
+            listeners[id] = ConnectedListener(conn, SyncDeviceStatus(id, prompt?.deviceName.orEmpty(), "Syncing", 0f, 0f, 0))
             publishDeviceList()
-
-            sendCurrentTrack(conn)
+            if (srv.isClosed) return // Approved just as the session was stopped.
+            updates = scope.launch { sendUpdates(conn) }
 
             while (!Thread.currentThread().isInterrupted) {
                 val msg = conn.receive() ?: break
@@ -281,9 +244,9 @@ class ListenTogetherManager(
                     is SyncMessage.Report -> {
                         listeners[id]?.let { entry ->
                             entry.status = entry.status.copy(
-                                state = if (msg.rttMs < 15f) "In sync" else "Syncing",
+                                state = if (abs(msg.measuredErrorMs) <= IN_SYNC_MS && msg.rttMs < IN_SYNC_MS) "In sync" else "Syncing",
                                 offsetMs = msg.measuredErrorMs,
-                                rttMs = msg.rttMs,
+                                jitterMs = msg.rttMs, // Listeners send the jitter in this field.
                                 outputDelayMs = msg.outputDelayMs
                             )
                             publishDeviceList()
@@ -304,6 +267,7 @@ class ListenTogetherManager(
             // Only its own key: the same device may have joined again already.
             if (remoteIp != null && clockKey != null) clockKeysByIp.remove(remoteIp, clockKey)
             conn.close()
+            updates?.cancel()
             srv.releaseConnectionSlot()
         }
     }
@@ -321,7 +285,7 @@ class ListenTogetherManager(
         val entries = songs.mapNotNull { s ->
             contentKeyOf(s)?.let { SyncQueueEntry(s.id, s.title, s.artist, s.album, s.duration, it) }
         }
-        conn.send(SyncMessage.Queue(queueVersion.get(), entries))
+        conn.send(SyncMessage.Queue(queueVersion.incrementAndGet(), entries))
         songs.firstOrNull()?.let { offerTrack(conn, it) }
         conn.send(buildStateMessage())
     }
@@ -342,11 +306,29 @@ class ListenTogetherManager(
         conn.send(SyncMessage.Chunk(req.trackId, req.offset, bytes ?: ByteArray(0)))
     }
 
-    private suspend fun broadcastCurrentState() {
-        if (listeners.isEmpty()) return
-        val state = buildStateMessage()
-        listeners.values.forEach { entry ->
-            runCatching { entry.conn.send(state) }
+    /**
+     * Keeps one device up to date. Each device has its own loop, because sending to one that lost its
+     * Wi-Fi can block for a long time.
+     */
+    private suspend fun sendUpdates(conn: SyncConnection) {
+        var sentTrack = player.currentSong.value?.id
+        var sentPlaying = player.isPlaying.value
+        runCatching { sendCurrentTrack(conn) }
+        var tick = 0
+        while (true) {
+            delay(HOST_TICK_MS) // Also ends the loop once the device is gone.
+            val track = player.currentSong.value?.id
+            val playing = player.isPlaying.value
+            runCatching {
+                if (track != sentTrack) {
+                    sendCurrentTrack(conn)
+                } else if (playing != sentPlaying || ++tick % HOST_TICKS_PER_STATE == 0) {
+                    // The regular state also carries seeks and speed changes.
+                    conn.send(buildStateMessage())
+                }
+            }
+            sentTrack = track
+            sentPlaying = playing
         }
     }
 
@@ -373,22 +355,18 @@ class ListenTogetherManager(
         sessionCounter.incrementAndGet()
         hostAcceptJob?.cancel()
         hostClockJob?.cancel()
-        hostStateLoopJob?.cancel()
         hostAcceptJob = null
         hostClockJob = null
-        hostStateLoopJob = null
-        listeners.values.forEach {
-            runCatching { it.conn.send(SyncMessage.Bye("Host ended session")) }
-            it.conn.close()
-        }
+        server?.close() // Before the devices, so one that joins right now sees it.
+        server = null
+        // No goodbye: sending one waits for a device that lost its Wi-Fi, and closing already tells the others.
+        listeners.values.forEach { it.conn.close() }
         listeners.clear()
         clockKeysByIp.clear()
         _connectedDevices.value = emptyList()
         updateWaitingJoins { clear() }
         _hostAddressDisplay.value = null
         onUnadvertiseHost()
-        server?.close()
-        server = null
         clockChannel?.close()
         clockChannel = null
         _role.value = SyncRole.OFF
@@ -401,7 +379,6 @@ class ListenTogetherManager(
 
     override fun removeDevice(listenerId: String) {
         listeners.remove(listenerId)?.let { entry ->
-            runCatching { entry.conn.send(SyncMessage.Kick("Removed by host")) }
             entry.conn.close()
             publishDeviceList()
         }
@@ -575,7 +552,7 @@ class ListenTogetherManager(
             }
             if (offer.sizeBytes !in 1L..DiskChunkCache.MAX_BYTES) return
             received.delete()
-            // shortcut: waits for the whole file, use SyncDataSource to start earlier if big files take too long
+            // shortcut: waits for the whole file, play while loading if big files take too long
             val track = IncomingTrack(entry, ChunkStore(offer.contentKey, offer.sizeBytes), null)
             tracks[offer.trackId] = track
             conn.send(SyncMessage.HaveTrack(offer.trackId, HaveStatus.NONE, 0L))
@@ -685,26 +662,14 @@ class ListenTogetherManager(
         _outputDelayMs.value = ms.coerceIn(-300, 500)
     }
 
-    override fun setShowSongInJoinList(enabled: Boolean) {
-        _showSongInJoinList.value = enabled
-    }
-
     override fun setKeepReceivedSongs(enabled: Boolean) {
         _keepReceivedSongs.value = enabled
-    }
-
-    override fun forgetDevice(peerId: String) {
-        rememberedStore.forget(peerId)
-        _rememberedDevices.value = loadRememberedUi()
     }
 
     private fun recordTelemetry(errorMs: Float, rttMs: Float, nudge: Float) {
         val next = (_telemetryHistory.value + SyncTelemetryPoint(errorMs, rttMs, nudge)).takeLast(60)
         _telemetryHistory.value = next
     }
-
-    private fun loadRememberedUi(): List<RememberedDeviceUi> =
-        rememberedStore.list().map { RememberedDeviceUi(it.peerId, it.deviceName, it.addedEpochMs) }
 
     private fun findLanIpv4Address(): String? {
         return runCatching {
@@ -727,6 +692,7 @@ class ListenTogetherManager(
         const val MAX_LISTENERS = 4
         private const val UPCOMING_SONGS = 5
         private const val CHUNKS_IN_FLIGHT = 8
+        private const val IN_SYNC_MS = 15f
         private const val HOST_TICK_MS = 250L
         private const val HOST_TICKS_PER_STATE = 4
         private const val START_LEAD_NANOS = 300_000_000L

@@ -46,7 +46,6 @@ class SyncTransportLoopbackTest {
                         conn = it,
                         sessionName = "Test Host",
                         isPlaying = true,
-                        currentSongTitle = "Loopback Track",
                         onApprovalRequired = { pending ->
                             hostCode = pending.code
                             pending.approve()
@@ -108,14 +107,14 @@ class SyncTransportLoopbackTest {
 
                 val chunkStore = ChunkStore(offer.contentKey, offer.sizeBytes)
                 val diskCache = DiskChunkCache(cacheDir)
-                for ((offset, len) in chunkStore.missingChunks()) {
+                for ((offset, len) in generateSequence { chunkStore.nextRequest() }) {
                     conn.send(SyncMessage.ChunkRequest(offer.trackId, offset, len))
                     val chunk = conn.receive() as SyncMessage.Chunk
                     diskCache.writeChunk(offer.contentKey, chunk.offset, chunk.bytes)
                     chunkStore.markReceived(chunk.offset, chunk.bytes.size)
                 }
                 assertTrue(chunkStore.isComplete())
-                val restored = diskCache.readChunk(offer.contentKey, 0L, sampleTrack.size)
+                val restored = diskCache.fileFor(offer.contentKey).readBytes()
                 assertContentEquals(sampleTrack, restored)
 
                 conn.send(SyncMessage.Ready(offer.trackId, 3000L))
@@ -148,6 +147,22 @@ class SyncTransportLoopbackTest {
             assertFalse(server.isBlocked(ip, nowMs = 3000L + SyncServer.BAN_DURATION_MS + 1L))
         } finally {
             server.close()
+        }
+    }
+
+    @Test
+    fun lateClockReplyDoesNotShiftTheNextOnes() {
+        val key = ByteArray(32)
+        val loopback = InetAddress.getLoopbackAddress()
+        UdpClockChannel(0).use { host ->
+            UdpClockChannel(0).use { listener ->
+                listener.sendPing(loopback, host.localPort, key)
+                val secondPing = System.nanoTime()
+                listener.sendPing(loopback, host.localPort, key)
+                repeat(2) { host.respondOnce { _, _ -> key } }
+
+                assertTrue(assertNotNull(listener.receivePong(key)).t1LocalSendNanos >= secondPing)
+            }
         }
     }
 
