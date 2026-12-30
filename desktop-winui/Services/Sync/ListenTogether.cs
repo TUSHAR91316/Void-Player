@@ -105,16 +105,10 @@ public sealed class ListenTogether(
         try { clock = new UdpClock(address, port); }
         catch { listener.Stop(); throw; }
         var clockKeys = new ConcurrentDictionary<IPAddress, byte[]>();
-        var served = new ConcurrentDictionary<long, SyncTrack>();
         token.Register(() =>
         {
             listener.Stop();
             clock.Dispose();
-            foreach (var conn in _listeners.Keys)
-            {
-                try { conn.Send(new SyncMessage.Bye("Host ended session")); } catch { }
-                conn.Dispose();
-            }
         });
         _session = session;
         Update(token, () =>
@@ -134,8 +128,7 @@ public sealed class ListenTogether(
                 catch (ObjectDisposedException) { return; }
             }
         });
-        RunThread(() => AcceptLoop(listener, clockKeys, served, token));
-        _ = Task.Run(() => HostLoop(served, token));
+        RunThread(() => AcceptLoop(listener, clockKeys, token));
     }
 
     private static TcpListener OpenListener(IPAddress address)
@@ -149,8 +142,7 @@ public sealed class ListenTogether(
         throw new IOException("No free port for Listen Together");
     }
 
-    private void AcceptLoop(TcpListener listener, ConcurrentDictionary<IPAddress, byte[]> clockKeys,
-        ConcurrentDictionary<long, SyncTrack> served, CancellationToken token)
+    private void AcceptLoop(TcpListener listener, ConcurrentDictionary<IPAddress, byte[]> clockKeys, CancellationToken token)
     {
         var failures = new ConcurrentDictionary<IPAddress, (int Count, DateTime Last)>();
         int open = 0;
@@ -174,7 +166,7 @@ public sealed class ListenTogether(
             {
                 try
                 {
-                    if (ServeListener(conn, clockKeys, served, token)) failures.TryRemove(conn.RemoteAddress, out _);
+                    if (ServeListener(conn, clockKeys, token)) failures.TryRemove(conn.RemoteAddress, out _);
                     else failures.AddOrUpdate(conn.RemoteAddress, (1, DateTime.UtcNow), (_, old) => (old.Count + 1, DateTime.UtcNow));
                 }
                 finally { Interlocked.Decrement(ref open); }
@@ -183,9 +175,9 @@ public sealed class ListenTogether(
     }
 
     /// <summary>Returns false when the device was not let in.</summary>
-    private bool ServeListener(SyncConnection conn, ConcurrentDictionary<IPAddress, byte[]> clockKeys,
-        ConcurrentDictionary<long, SyncTrack> served, CancellationToken token)
+    private bool ServeListener(SyncConnection conn, ConcurrentDictionary<IPAddress, byte[]> clockKeys, CancellationToken token)
     {
+        var served = new ConcurrentDictionary<long, SyncTrack>();
         JoinPrompt? prompt = null;
         byte[]? clockKey = null;
         using var closeOnStop = token.Register(conn.Dispose);
@@ -203,7 +195,7 @@ public sealed class ListenTogether(
             clockKeys[conn.RemoteAddress] = clockKey;
             _listeners[conn] = listenerName;
             Update(token, () => Status = null);
-            SendCurrentTrack(conn, TakeSnapshot(), served);
+            _ = Task.Run(() => SendUpdates(conn, served));
             while (true)
             {
                 switch (conn.Receive())
@@ -237,36 +229,29 @@ public sealed class ListenTogether(
 
     private SyncSnapshot TakeSnapshot() => player.RunAsync(() => player.Snapshot(UpcomingSongs)).GetAwaiter().GetResult();
 
-    private async Task HostLoop(ConcurrentDictionary<long, SyncTrack> served, CancellationToken token)
+    /// <summary>
+    /// Keeps one device up to date until its connection closes. Each device has its own loop, because
+    /// sending to one that lost its Wi-Fi can block for a long time.
+    /// </summary>
+    private async Task SendUpdates(SyncConnection conn, ConcurrentDictionary<long, SyncTrack> served)
     {
-        long? sentTrack = null;
-        bool sentPlaying = false;
-        int tick = 0;
         try
         {
-            while (true)
+            SyncSnapshot? sent = null;
+            for (int tick = 0; ; tick++)
             {
-                await Task.Delay(Tick, token);
                 var now = await player.RunAsync(() => player.Snapshot(UpcomingSongs));
-                long? track = now.Upcoming.Count > 0 ? now.Upcoming[0].TrackId : null;
-                bool trackChanged = track != sentTrack;
+                if (sent == null || CurrentTrackId(now) != CurrentTrackId(sent)) SendCurrentTrack(conn, now, served);
                 // The regular state, once a second, also carries seeks and speed changes.
-                if (!trackChanged && now.IsPlaying == sentPlaying && ++tick % 4 != 0) continue;
-                foreach (var conn in _listeners.Keys)
-                {
-                    try
-                    {
-                        if (trackChanged) SendCurrentTrack(conn, now, served);
-                        else conn.Send(StateOf(now));
-                    }
-                    catch (Exception) { conn.Dispose(); }
-                }
-                sentTrack = track;
-                sentPlaying = now.IsPlaying;
+                else if (now.IsPlaying != sent.IsPlaying || tick % 4 == 0) conn.Send(StateOf(now));
+                sent = now;
+                await Task.Delay(Tick);
             }
         }
-        catch (OperationCanceledException) { }
+        catch (Exception) { conn.Dispose(); }
     }
+
+    private static long CurrentTrackId(SyncSnapshot now) => now.Upcoming.Count > 0 ? now.Upcoming[0].TrackId : -1L;
 
     private void SendCurrentTrack(SyncConnection conn, SyncSnapshot now, ConcurrentDictionary<long, SyncTrack> served)
     {
@@ -284,7 +269,7 @@ public sealed class ListenTogether(
     private static string Limit(string text) => text.Length <= 250 ? text : text[..250];
 
     private static SyncMessage.State StateOf(SyncSnapshot now) => new(
-        now.Upcoming.Count > 0 ? now.Upcoming[0].TrackId : -1L, now.IsPlaying, now.AtNanos, now.PositionMs, now.Rate, 0L);
+        CurrentTrackId(now), now.IsPlaying, now.AtNanos, now.PositionMs, now.Rate, 0L);
 
     private void Offer(SyncConnection conn, SyncTrack track, ConcurrentDictionary<long, SyncTrack> served)
     {

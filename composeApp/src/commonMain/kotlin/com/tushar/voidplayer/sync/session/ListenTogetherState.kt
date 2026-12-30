@@ -8,10 +8,9 @@ enum class SyncRole { OFF, HOST, LISTENER }
 data class SyncDeviceStatus(
     val listenerId: String,
     val deviceName: String,
-    val platform: String,
     val state: String,
     val offsetMs: Float,
-    val rttMs: Float,
+    val jitterMs: Float,
     val outputDelayMs: Int
 )
 
@@ -20,8 +19,7 @@ data class SyncSessionEntry(
     val sessionName: String,
     val hostAddress: String,
     val port: Int,
-    val isPlaying: Boolean,
-    val currentSongTitle: String? = null
+    val isPlaying: Boolean
 )
 
 data class PendingJoinPrompt(
@@ -29,12 +27,6 @@ data class PendingJoinPrompt(
     val code: String,
     val approve: () -> Unit,
     val deny: () -> Unit
-)
-
-data class RememberedDeviceUi(
-    val peerId: String,
-    val deviceName: String,
-    val addedEpochMs: Long
 )
 
 data class SyncTelemetryPoint(
@@ -54,9 +46,7 @@ interface ListenTogetherController {
     val hostName: StateFlow<String?>
     val syncStatusText: StateFlow<String?>
     val outputDelayMs: StateFlow<Int>
-    val showSongInJoinList: StateFlow<Boolean>
     val keepReceivedSongs: StateFlow<Boolean>
-    val rememberedDevices: StateFlow<List<RememberedDeviceUi>>
     val telemetryHistory: StateFlow<List<SyncTelemetryPoint>>
 
     fun startHostSession(name: String? = null)
@@ -68,9 +58,7 @@ interface ListenTogetherController {
     fun joinSession(host: String, port: Int)
     fun leaveSession()
     fun setOutputDelayMs(ms: Int)
-    fun setShowSongInJoinList(enabled: Boolean)
     fun setKeepReceivedSongs(enabled: Boolean)
-    fun forgetDevice(peerId: String)
 }
 
 object NoOpListenTogetherController : ListenTogetherController {
@@ -84,9 +72,7 @@ object NoOpListenTogetherController : ListenTogetherController {
     override val hostName: StateFlow<String?> = MutableStateFlow(null)
     override val syncStatusText: StateFlow<String?> = MutableStateFlow(null)
     override val outputDelayMs: StateFlow<Int> = MutableStateFlow(0)
-    override val showSongInJoinList: StateFlow<Boolean> = MutableStateFlow(false)
     override val keepReceivedSongs: StateFlow<Boolean> = MutableStateFlow(false)
-    override val rememberedDevices: StateFlow<List<RememberedDeviceUi>> = MutableStateFlow(emptyList())
     override val telemetryHistory: StateFlow<List<SyncTelemetryPoint>> = MutableStateFlow(emptyList())
 
     override fun startHostSession(name: String?) {}
@@ -98,7 +84,5 @@ object NoOpListenTogetherController : ListenTogetherController {
     override fun joinSession(host: String, port: Int) {}
     override fun leaveSession() {}
     override fun setOutputDelayMs(ms: Int) {}
-    override fun setShowSongInJoinList(enabled: Boolean) {}
     override fun setKeepReceivedSongs(enabled: Boolean) {}
-    override fun forgetDevice(peerId: String) {}
 }

@@ -63,7 +63,7 @@ val LocalListenTogetherController = staticCompositionLocalOf<ListenTogetherContr
 
 /**
  * Listen Together entry & management dialog (§2, §11):
- * - Start Host Session / Join Session / Remembered Devices
+ * - Start Host Session / Join Session
  * - Host device list, numeric-comparison approval, live sync telemetry graph
  * - Listener status, Delay slider (-300..+500 ms), Leave
  */
@@ -81,9 +81,7 @@ fun ListenTogetherDialog(
     val hostName by controller.hostName.collectAsState()
     val syncStatus by controller.syncStatusText.collectAsState()
     val outputDelayMs by controller.outputDelayMs.collectAsState()
-    val showSongInJoin by controller.showSongInJoinList.collectAsState()
     val keepReceived by controller.keepReceivedSongs.collectAsState()
-    val remembered by controller.rememberedDevices.collectAsState()
     val telemetry by controller.telemetryHistory.collectAsState()
 
     var manualAddress by remember { mutableStateOf("") }
@@ -170,8 +168,7 @@ fun ListenTogetherDialog(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(s.sessionName, fontWeight = FontWeight.Medium)
                                         Text(
-                                            "${s.hostAddress}:${s.port}" +
-                                                (s.currentSongTitle?.let { " · Playing $it" } ?: ""),
+                                            "${s.hostAddress}:${s.port}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -216,34 +213,8 @@ fun ListenTogetherDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Show song in join list", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = showSongInJoin, onCheckedChange = controller::setShowSongInJoinList)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
                         Text("Keep received songs for faster rejoin", style = MaterialTheme.typography.bodyMedium)
                         Switch(checked = keepReceived, onCheckedChange = controller::setKeepReceivedSongs)
-                    }
-
-                    if (remembered.isNotEmpty()) {
-                        HorizontalDivider(color = HairlineColor)
-                        Text("Remembered devices", style = MaterialTheme.typography.titleSmall)
-                        remembered.forEach { peer ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(peer.deviceName, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { controller.forgetDevice(peer.peerId) }) {
-                                    Text("Forget")
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -270,9 +241,9 @@ fun ListenTogetherDialog(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("${d.deviceName} · ${d.platform}", fontWeight = FontWeight.Medium)
+                                Text(d.deviceName, fontWeight = FontWeight.Medium)
                                 Text(
-                                    "${d.state} · offset ${d.offsetMs.roundToInt()} ms · RTT ${d.rttMs.roundToInt()} ms",
+                                    "${d.state} · offset ${d.offsetMs.roundToInt()} ms · jitter ${d.jitterMs.roundToInt()} ms",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

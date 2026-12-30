@@ -841,19 +841,4 @@ public sealed class ChunkStore(string contentKey, long totalSizeBytes)
 
     public long BytesHave() { lock (_lock) { return _ranges.Sum(r => r.End - r.Start + 1); } }
     public bool IsComplete() => BytesHave() >= TotalSizeBytes;
-
-    public long ContiguousBytesFrom(long startOffset = 0)
-    {
-        lock (_lock)
-        {
-            long cursor = Math.Max(0, startOffset);
-            foreach (var r in _ranges)
-            {
-                if (r.End < cursor) continue;
-                if (r.Start > cursor) break;
-                cursor = r.End + 1;
-            }
-            return Math.Max(0, cursor - Math.Max(0, startOffset));
-        }
-    }
 }

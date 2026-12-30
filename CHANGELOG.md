@@ -2,6 +2,20 @@
 
 Notable changes to Void Player are recorded here. This file covers source changes; an entry does not imply that a release has been published.
 
+## [2.8.1] — 2026-12-30
+
+### Fixed
+
+- Listen Together: a single slow network reply no longer leaves a device up to a quarter of a second out of sync.
+- Listen Together: a device that loses its Wi-Fi no longer holds up the other devices, and on Android and Linux no longer freezes the app when the session is stopped.
+- Android: a phone that follows a session keeps its processor and Wi-Fi awake while it plays with the screen off.
+- Android and Linux: the host sees the real name of each connected device, and "In sync" now depends on how far off the device is.
+
+### Removed
+
+- Listen Together: the "Show song in join list" switch. No device showed the title, but it was sent before the other device was approved.
+- Unused code for remembered devices, playing a song while it loads and Avahi, together with the Flatpak permission for Avahi.
+
 ## [2.8.0] — 2026-12-28
 
 ### Added

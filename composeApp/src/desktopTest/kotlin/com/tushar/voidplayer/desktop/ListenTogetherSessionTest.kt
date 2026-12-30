@@ -1,17 +1,24 @@
 package com.tushar.voidplayer.desktop
 
 import com.tushar.voidplayer.model.Song
+import com.tushar.voidplayer.sync.net.SyncConnection
+import com.tushar.voidplayer.sync.protocol.SyncMessage
+import com.tushar.voidplayer.sync.protocol.SyncProtocol
 import com.tushar.voidplayer.sync.session.ListenTogetherManager
+import com.tushar.voidplayer.sync.session.SyncHandshake
 import com.tushar.voidplayer.sync.session.SyncRole
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.io.path.createTempDirectory
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -58,7 +65,7 @@ class ListenTogetherSessionTest {
 
     @Test
     fun listenerPlaysTheHostsSongsAndGetsItsOwnQueueBack() {
-        val chunksSent = java.util.concurrent.atomic.AtomicInteger()
+        val chunksSent = AtomicInteger()
         val host = Device("host") { if (it.id == 1L) chunksSent.incrementAndGet() }
         val listener = Device("listener")
         try {
@@ -112,6 +119,54 @@ class ListenTogetherSessionTest {
             assertEquals(SyncRole.OFF, listener.manager.role.value)
             waitFor("received songs deleted") { File(dir, "listener/cache").listFiles().isNullOrEmpty() }
         } finally {
+            listener.close()
+            host.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aDeviceThatStopsReadingDoesNotHoldUpTheOthersOrTheEnd() {
+        val chunksSent = AtomicInteger()
+        val host = Device("host4") { chunksSent.incrementAndGet() }
+        val listener = Device("listener4")
+        var stuck: SyncConnection? = null
+        try {
+            val hostSong = song(1, sizeBytes = 100_000)
+            host.player.playFromList(listOf(hostSong), hostSong)
+            waitFor("host playing") { host.player.isPlaying.value }
+            host.manager.startHostSession("Host")
+            val port = host.manager.hostAddressDisplay.value!!.substringAfterLast(':').toInt()
+
+            val conn = SyncConnection.connect("127.0.0.1", port).also { stuck = it }
+            thread {
+                SyncHandshake.performListenerHandshake(conn, "test", "Stuck", "test") {}
+                while (conn.receive() !is SyncMessage.TrackOffer) Unit
+                repeat(400) { conn.send(SyncMessage.ChunkRequest(1L, 0L, SyncProtocol.MAX_CHUNK_BYTES)) }
+            }
+            waitFor("stuck device") { host.manager.pendingHostApproval.value != null }
+            host.manager.pendingHostApproval.value!!.approve()
+            waitFor("song transfer") { chunksSent.get() > 0 }
+            var before = -1
+            while (before != chunksSent.get()) {
+                before = chunksSent.get()
+                Thread.sleep(500)
+            }
+            assertTrue(before < 400, "the host must be waiting for the device")
+
+            listener.manager.joinSession("127.0.0.1", port)
+            waitFor("request") { host.manager.pendingHostApproval.value != null }
+            host.manager.pendingHostApproval.value!!.approve()
+            waitFor("following") { listener.player.isPlaying.value }
+            host.player.pause()
+            waitFor("pause") { !listener.player.isPlaying.value }
+            assertEquals(setOf("Stuck", "listener4"), host.manager.connectedDevices.value.map { it.deviceName }.toSet())
+
+            val end = thread { host.manager.stopSession() }
+            end.join(2_000)
+            assertFalse(end.isAlive, "stopping must not wait for the device")
+        } finally {
+            stuck?.close()
             listener.close()
             host.close()
             dir.deleteRecursively()

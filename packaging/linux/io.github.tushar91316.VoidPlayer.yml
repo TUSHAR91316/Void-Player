@@ -17,7 +17,6 @@ finish-args:
   - --own-name=org.mpris.MediaPlayer2.VoidPlayer
   - --own-name=io.github.tushar91316.VoidPlayer
   - --talk-name=org.freedesktop.portal.*
-  - --talk-name=org.freedesktop.Avahi
 
 modules:
   - name: libvlc

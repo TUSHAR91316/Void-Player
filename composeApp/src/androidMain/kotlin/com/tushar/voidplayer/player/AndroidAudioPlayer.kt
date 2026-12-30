@@ -133,13 +133,6 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer, com.tushar
         .apply {
             setAudioAttributes(audioAttributes, true)
             setHandleAudioBecomingNoisy(true)
-            setWakeMode(C.WAKE_MODE_NETWORK)
-            // WAKE_MODE_NONE: no WAKE_LOCK or WifiLock is acquired.
-            // WAKE_MODE_LOCAL and WAKE_MODE_NETWORK both require android.permission.WAKE_LOCK
-            // which is not declared in AndroidManifest.xml. Using them would throw
-            // SecurityException on strict devices. For local file playback, WAKE_MODE_NONE is
-            // Keep the screen on while the user is interacting with the app.
-            setWakeMode(C.WAKE_MODE_NONE)
         }
 
     private val scope = CoroutineScope(Dispatchers.Main)
@@ -1208,6 +1201,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer, com.tushar
         activeTrackId = null // The host's songs stay out of the listening stats.
         followedSongId = song.id
         followedRate = rate
+        player.setWakeMode(C.WAKE_MODE_NETWORK) // Following needs the clock and Wi-Fi while the screen is off.
         // The transition listener looks the current song up in this list.
         playlist = listOf(song)
         _currentQueue.value = playlist
@@ -1258,6 +1252,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer, com.tushar
 
     private fun endFollowMode() {
         followedSongId = null
+        player.setWakeMode(C.WAKE_MODE_NONE)
         applyRepeatMode()
         applyEffectiveSpeed()
     }

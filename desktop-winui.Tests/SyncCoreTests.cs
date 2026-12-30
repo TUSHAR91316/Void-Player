@@ -108,7 +108,7 @@ public class SyncCoreTests
         var store = new ChunkStore("k", 200_000);
         store.MarkReceived(65_536, 65_536);
         store.MarkReceived(0, 65_536);
-        Assert.Equal(131_072, store.ContiguousBytesFrom(0));
+        Assert.False(store.IsComplete());
         store.MarkReceived(131_072, 68_928);
         Assert.True(store.IsComplete());
     }

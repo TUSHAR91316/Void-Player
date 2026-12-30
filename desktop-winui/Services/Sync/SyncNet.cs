@@ -183,7 +183,6 @@ public sealed class UdpClock : IDisposable
 
     private readonly UdpClient _udp;
     private int _sentSeq;
-    private int _verifiedSeq;
 
     public UdpClock(IPAddress bindAddress, int port)
     {
@@ -206,14 +205,20 @@ public sealed class UdpClock : IDisposable
         Send(sender, key, ping.Seq, ping.T1, t2, SyncClock.NowNanos);
     }
 
+    /// <summary>
+    /// Waits for the answer to the last ping. Skips late answers to earlier ones: reading those instead
+    /// would leave every next answer waiting in the socket, which looks like a slow network.
+    /// </summary>
     public ClockSample? ReceivePong(byte[] key)
     {
-        IPEndPoint? sender = null;
-        byte[] packet = _udp.Receive(ref sender);
-        long t4 = SyncClock.NowNanos;
-        if (Verify(packet, key) is not { } pong || pong.Seq <= _verifiedSeq) return null;
-        _verifiedSeq = pong.Seq;
-        return new ClockSample(pong.T1, pong.T2, pong.T3, t4);
+        for (long end = SyncClock.NowNanos + 1_000_000_000L; SyncClock.NowNanos < end;)
+        {
+            IPEndPoint? sender = null;
+            byte[] packet = _udp.Receive(ref sender);
+            long t4 = SyncClock.NowNanos;
+            if (Verify(packet, key) is { } pong && pong.Seq == _sentSeq) return new ClockSample(pong.T1, pong.T2, pong.T3, t4);
+        }
+        return null;
     }
 
     private void Send(IPEndPoint to, byte[] key, int seq, long t1, long t2, long t3)

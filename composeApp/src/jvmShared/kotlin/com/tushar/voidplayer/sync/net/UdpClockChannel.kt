@@ -22,7 +22,6 @@ class UdpClockChannel(
     val localPort: Int get() = socket.localPort
 
     private val nextSeq = AtomicInteger(0)
-    private var lastVerifiedSeq: Int = 0
 
     init {
         socket.soTimeout = 1000
@@ -72,9 +71,16 @@ class UdpClockChannel(
     }
 
     /**
-     * Receives one authenticated pong on the listener and rejects replayed/stale sequences (§6.4).
+     * Waits for the answer to the last ping (§6.4). Skips late answers to earlier ones: reading those instead
+     * would leave every next answer waiting in the socket, which looks like a slow network.
      */
     fun receivePong(keyClock: ByteArray): ClockSample? {
+        val end = System.nanoTime() + 1_000_000_000L
+        while (System.nanoTime() < end) receiveLatestPong(keyClock)?.let { return it }
+        return null
+    }
+
+    private fun receiveLatestPong(keyClock: ByteArray): ClockSample? {
         val buf = ByteArray(PACKET_BYTES)
         val dp = DatagramPacket(buf, buf.size)
         socket.receive(dp)
@@ -85,9 +91,7 @@ class UdpClockChannel(
         if (!SyncCrypto.verifyClockPacket(keyClock, body, tag)) return null
 
         val bb = ByteBuffer.wrap(body)
-        val seq = bb.int
-        if (seq <= lastVerifiedSeq) return null
-        lastVerifiedSeq = seq
+        if (bb.int != nextSeq.get()) return null
         val t1 = bb.long
         val t2 = bb.long
         val t3 = bb.long
