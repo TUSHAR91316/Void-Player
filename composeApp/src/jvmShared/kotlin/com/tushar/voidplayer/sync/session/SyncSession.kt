@@ -48,6 +48,7 @@ object SyncHandshake {
 
         val nonceMsg = conn.receive() as? SyncMessage.KeyExchangeNonce ?: return null
         val nL = nonceMsg.nonce
+        if (nL.size != SyncCrypto.NONCE_BYTES) return null
         conn.send(SyncMessage.KeyExchangeReveal(nH))
 
         val code = SyncCrypto.computeNumericCode(pkL, pkH, nL, nH)
@@ -95,6 +96,9 @@ object SyncHandshake {
 
         val reveal = conn.receive() as? SyncMessage.KeyExchangeReveal ?: return null
         val nH = reveal.nonce
+        if (nH.size != SyncCrypto.NONCE_BYTES) {
+            throw SecurityException("Invalid host nonce length: ${nH.size}")
+        }
         if (!SyncCrypto.verifyCommitment(commitment, nH, pkH, pkL)) {
             throw SecurityException("Host commitment verification failed")
         }
@@ -119,7 +123,9 @@ object SyncHandshake {
 }
 
 /**
- * Disk-backed LRU cache for received tracks under `cache/sync/<contentKey>` (§5.3).
+ * Disk-backed LRU cache for received tracks under `cache/sync/<contentKey>.bin` (§5.3).
+ * In-flight downloads write to `<contentKey>.bin.part` and are atomically renamed on completion
+ * after verifying the content key, so interrupted transfers are never mistaken for complete files.
  */
 class DiskChunkCache(
     private val cacheDir: File,
@@ -129,26 +135,78 @@ class DiskChunkCache(
         cacheDir.mkdirs()
     }
 
+    fun isValidContentKey(contentKey: String): Boolean =
+        contentKey.length == 64 && contentKey.all { it in '0'..'9' || it in 'a'..'f' }
+
     fun fileFor(contentKey: String): File {
-        val safe = contentKey.filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
-        require(safe.isNotEmpty()) { "Invalid contentKey" }
-        return File(cacheDir, "$safe.bin")
+        require(isValidContentKey(contentKey)) { "Invalid contentKey" }
+        return File(cacheDir, "$contentKey.bin")
     }
 
-    /** The last part arrives last, so matching the first and last MiB means nothing is missing. */
+    fun partFileFor(contentKey: String): File {
+        require(isValidContentKey(contentKey)) { "Invalid contentKey" }
+        return File(cacheDir, "$contentKey.bin.part")
+    }
+
     fun isComplete(contentKey: String, sizeBytes: Long): Boolean {
+        if (!isValidContentKey(contentKey) || sizeBytes <= 0L) return false
         val file = fileFor(contentKey)
-        return file.length() == sizeBytes && sizeBytes > 0L && SyncCrypto.computeContentKey(file) == contentKey
+        return file.isFile && file.length() == sizeBytes && runCatching {
+            SyncCrypto.computeContentKey(file) == contentKey
+        }.getOrDefault(false)
+    }
+
+    fun resetTrack(contentKey: String) {
+        if (!isValidContentKey(contentKey)) return
+        runCatching { fileFor(contentKey).delete() }
+        runCatching { partFileFor(contentKey).delete() }
     }
 
     fun writeChunk(contentKey: String, offset: Long, bytes: ByteArray) {
-        val target = fileFor(contentKey)
+        val target = partFileFor(contentKey)
         RandomAccessFile(target, "rw").use { raf ->
             raf.seek(offset)
             raf.write(bytes)
         }
-        target.setLastModified(System.currentTimeMillis())
-        enforceLruLimit(exclude = target)
+    }
+
+    fun markComplete(contentKey: String, expectedSizeBytes: Long): Boolean {
+        if (!isValidContentKey(contentKey) || expectedSizeBytes <= 0L) return false
+        val part = partFileFor(contentKey)
+        val final = fileFor(contentKey)
+        if (!part.isFile || part.length() != expectedSizeBytes) {
+            runCatching { part.delete() }
+            return false
+        }
+        val matches = runCatching { SyncCrypto.computeContentKey(part) == contentKey }.getOrDefault(false)
+        if (!matches) {
+            runCatching { part.delete() }
+            return false
+        }
+        val moved = try {
+            java.nio.file.Files.move(
+                part.toPath(),
+                final.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE
+            )
+            true
+        } catch (_: Exception) {
+            try {
+                java.nio.file.Files.move(
+                    part.toPath(),
+                    final.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+                true
+            } catch (_: Exception) {
+                part.renameTo(final)
+            }
+        }
+        if (!moved) return false
+        final.setLastModified(System.currentTimeMillis())
+        enforceLruLimit(exclude = final)
+        return true
     }
 
     fun clearAll() {

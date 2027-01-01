@@ -70,4 +70,35 @@ class SyncCryptoTest {
             f2.delete()
         }
     }
+
+    @Test
+    fun forgedFrameDoesNotAdvanceDecryptCounter() {
+        val key = ByteArray(SyncCrypto.KEY_BYTES) { it.toByte() }
+        val tx = SyncFrameCipher(key, SyncFrameCipher.DIR_HOST_TO_LISTENER)
+        val rx = SyncFrameCipher(key, SyncFrameCipher.DIR_HOST_TO_LISTENER)
+        val valid = tx.encrypt("authentic".encodeToByteArray())
+        val forged = valid.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 0xFF).toByte() }
+        assertFailsWith<Exception> { rx.decrypt(forged) }
+        assertContentEquals("authentic".encodeToByteArray(), rx.decrypt(valid))
+    }
+
+    @Test
+    fun diskChunkCacheUsesPartFilesAndValidatesContentKey() {
+        val dir = kotlin.io.path.createTempDirectory("void-cache-test").toFile()
+        val src = File(dir, "src.bin")
+        val cache = com.tushar.voidplayer.sync.session.DiskChunkCache(File(dir, "cache"))
+        try {
+            val payload = ByteArray(2048) { (it * 7).toByte() }
+            src.writeBytes(payload)
+            val key = SyncCrypto.computeContentKey(src)
+            assertFailsWith<IllegalArgumentException> { cache.fileFor("../escape") }
+            cache.writeChunk(key, 0L, payload)
+            assertFalse(cache.isComplete(key, payload.size.toLong()))
+            assertTrue(cache.markComplete(key, payload.size.toLong()))
+            assertTrue(cache.isComplete(key, payload.size.toLong()))
+            assertFalse(cache.partFileFor(key).exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

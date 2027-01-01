@@ -80,4 +80,26 @@ class SyncProtocolTest {
             }
         }
     }
+
+    @Test
+    fun rejectsNonFiniteFloatsAndParsesIpv6Addresses() {
+        val nanState = SyncCodec.encodePayload(SyncMessage.State(1L, true, 0L, 0L, Float.NaN, 1L))
+        assertFailsWith<SyncCodecException> { SyncCodec.decodePayload(SyncMessageType.STATE, nanState) }
+        val infReport = SyncCodec.encodePayload(SyncMessage.Report(Float.POSITIVE_INFINITY, 0, 1f))
+        assertFailsWith<SyncCodecException> { SyncCodec.decodePayload(SyncMessageType.REPORT, infReport) }
+
+        assertEquals(
+            "192.168.1.5" to 47100,
+            com.tushar.voidplayer.ui.components.parseHostPort("192.168.1.5:47100")
+        )
+        assertEquals(
+            "::1" to 47105,
+            com.tushar.voidplayer.ui.components.parseHostPort("[::1]:47105")
+        )
+        assertEquals(
+            "::1" to 47100,
+            com.tushar.voidplayer.ui.components.parseHostPort("::1")
+        )
+        assertEquals(null, com.tushar.voidplayer.ui.components.parseHostPort("[::1]:99999"))
+    }
 }

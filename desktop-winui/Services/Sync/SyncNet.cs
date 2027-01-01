@@ -128,6 +128,7 @@ public static class SyncHandshake
         byte[] hostNonce = SyncCrypto.GenerateNonce();
         conn.Send(new SyncMessage.KeyExchangeResponse(hostKey, SyncCrypto.ComputeCommitment(hostNonce, hostKey, listenerKey)));
         byte[] listenerNonce = conn.Receive<SyncMessage.KeyExchangeNonce>().Nonce;
+        if (listenerNonce.Length != SyncCrypto.NonceBytes) return null;
         conn.Send(new SyncMessage.KeyExchangeReveal(hostNonce));
 
         var keys = SyncCrypto.DeriveSessionKeys(pair, listenerKey, listenerNonce, hostNonce);
@@ -157,6 +158,8 @@ public static class SyncHandshake
         var response = conn.Receive<SyncMessage.KeyExchangeResponse>();
         conn.Send(new SyncMessage.KeyExchangeNonce(listenerNonce));
         byte[] hostNonce = conn.Receive<SyncMessage.KeyExchangeReveal>().Nonce;
+        if (hostNonce.Length != SyncCrypto.NonceBytes)
+            throw new CryptographicException($"Invalid host nonce length: {hostNonce.Length}");
         if (!SyncCrypto.VerifyCommitment(response.Commitment, hostNonce, response.PublicKeyDer, listenerKey))
             throw new CryptographicException("Host commitment verification failed");
 
@@ -183,6 +186,8 @@ public sealed class UdpClock : IDisposable
 
     private readonly UdpClient _udp;
     private int _sentSeq;
+    private long _lastSentT1;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<IPEndPoint, int> _lastSeqBySender = new();
 
     public UdpClock(IPAddress bindAddress, int port)
     {
@@ -193,32 +198,53 @@ public sealed class UdpClock : IDisposable
         if (OperatingSystem.IsWindows()) _udp.Client.IOControl(sioUdpConnReset, [0, 0, 0, 0], null);
     }
 
-    public void SendPing(IPEndPoint host, byte[] key) => Send(host, key, ++_sentSeq, SyncClock.NowNanos, 0L, 0L);
+    public void SendPing(IPEndPoint host, byte[] key)
+    {
+        long t1 = SyncClock.NowNanos;
+        Volatile.Write(ref _lastSentT1, t1);
+        Send(host, key, ++_sentSeq, t1, 0L, 0L);
+    }
 
-    /// <summary>Answers one ping. Throws a timeout when none came.</summary>
-    public void RespondOnce(Func<IPAddress, byte[]?> keyFor)
+    /// <summary>Answers one ping using the candidate key whose tag verifies. Throws a timeout when none came.</summary>
+    public void RespondOnce(Func<IPAddress, byte[]?> keyFor) =>
+        RespondOnce((ip, body, tag) => keyFor(ip) is { } k && SyncCrypto.VerifyClockPacket(k, body, tag) ? k : null);
+
+    public void RespondOnce(Func<IPAddress, byte[], byte[], byte[]?> keyMatcher)
     {
         IPEndPoint? sender = null;
         byte[] packet = _udp.Receive(ref sender);
         long t2 = SyncClock.NowNanos;
-        if (keyFor(sender.Address) is not { } key || Verify(packet, key) is not { } ping) return;
-        Send(sender, key, ping.Seq, ping.T1, t2, SyncClock.NowNanos);
+        if (packet.Length != PacketBytes) return;
+        byte[] body = packet[..BodyBytes];
+        byte[] tag = packet[BodyBytes..];
+        if (keyMatcher(sender.Address, body, tag) is not { } key) return;
+
+        int seq = BinaryPrimitives.ReadInt32BigEndian(body);
+        long t1 = BinaryPrimitives.ReadInt64BigEndian(body.AsSpan(4));
+        if (_lastSeqBySender.TryGetValue(sender, out int prevSeq) && seq - prevSeq <= 0) return;
+        _lastSeqBySender[sender] = seq;
+        Send(sender, key, seq, t1, t2, SyncClock.NowNanos);
     }
 
     /// <summary>
     /// Waits for the answer to the last ping. Skips late answers to earlier ones: reading those instead
     /// would leave every next answer waiting in the socket, which looks like a slow network.
     /// </summary>
-    public ClockSample? ReceivePong(byte[] key)
+    public ClockSample? ReceivePong(byte[] key, IPEndPoint? expectedHost = null)
     {
-        for (long end = SyncClock.NowNanos + 1_000_000_000L; SyncClock.NowNanos < end;)
+        long end = SyncClock.NowNanos + 1_000_000_000L;
+        while (true)
         {
+            long remainingMs = (end - SyncClock.NowNanos) / 1_000_000L;
+            if (remainingMs <= 0) return null;
+            _udp.Client.ReceiveTimeout = (int)Math.Clamp(remainingMs, 1, 1_000);
             IPEndPoint? sender = null;
             byte[] packet = _udp.Receive(ref sender);
             long t4 = SyncClock.NowNanos;
-            if (Verify(packet, key) is { } pong && pong.Seq == _sentSeq) return new ClockSample(pong.T1, pong.T2, pong.T3, t4);
+            if (expectedHost != null && (!sender.Address.Equals(expectedHost.Address) || sender.Port != expectedHost.Port)) continue;
+            if (Verify(packet, key) is { } pong && pong.Seq == _sentSeq && pong.T1 == Volatile.Read(ref _lastSentT1))
+                return new ClockSample(pong.T1, pong.T2, pong.T3, t4);
         }
-        return null;
     }
 
     private void Send(IPEndPoint to, byte[] key, int seq, long t1, long t2, long t3)

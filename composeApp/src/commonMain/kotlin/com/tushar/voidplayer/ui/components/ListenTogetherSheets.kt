@@ -198,10 +198,8 @@ fun ListenTogetherDialog(
                         )
                         OutlinedButton(
                             onClick = {
-                                val parts = manualAddress.trim().split(":")
-                                val host = parts.getOrNull(0).orEmpty()
-                                val port = parts.getOrNull(1)?.toIntOrNull() ?: 47100
-                                if (host.isNotBlank()) controller.joinSession(host, port)
+                                val parsed = parseHostPort(manualAddress)
+                                if (parsed != null) controller.joinSession(parsed.first, parsed.second)
                             }
                         ) {
                             Text("Join")
@@ -243,7 +241,7 @@ fun ListenTogetherDialog(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(d.deviceName, fontWeight = FontWeight.Medium)
                                 Text(
-                                    "${d.state} · offset ${d.offsetMs.roundToInt()} ms · jitter ${d.jitterMs.roundToInt()} ms",
+                                    "${d.state} · offset ${if (d.offsetMs.isFinite()) d.offsetMs.roundToInt() else 0} ms · jitter ${if (d.jitterMs.isFinite()) d.jitterMs.roundToInt() else 0} ms",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -387,7 +385,7 @@ private fun SyncTelemetryGraph(points: List<SyncTelemetryPoint>, accentColor: Co
             val path = Path()
             val stepX = size.width / (points.size - 1).coerceAtLeast(1)
             points.forEachIndexed { idx, pt ->
-                val clampedErr = pt.errorMs.coerceIn(-120f, 120f)
+                val clampedErr = if (pt.errorMs.isFinite()) pt.errorMs.coerceIn(-120f, 120f) else 0f
                 val y = midY - (clampedErr / 120f) * (size.height * 0.45f)
                 val x = idx * stepX
                 if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
@@ -395,4 +393,39 @@ private fun SyncTelemetryGraph(points: List<SyncTelemetryPoint>, accentColor: Co
             drawPath(path, color = accentColor, style = Stroke(width = 2.5f))
         }
     }
+}
+
+internal fun parseHostPort(raw: String, defaultPort: Int = 47100): Pair<String, Int>? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val host: String
+    val port: Int
+    if (trimmed.startsWith("[")) {
+        val close = trimmed.indexOf(']')
+        if (close <= 1) return null
+        host = trimmed.substring(1, close).trim()
+        val rest = trimmed.substring(close + 1)
+        if (rest.isEmpty()) {
+            port = defaultPort
+        } else if (rest.startsWith(":")) {
+            port = rest.substring(1).toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        } else {
+            return null
+        }
+    } else {
+        val firstColon = trimmed.indexOf(':')
+        val lastColon = trimmed.lastIndexOf(':')
+        if (firstColon == -1) {
+            host = trimmed
+            port = defaultPort
+        } else if (firstColon == lastColon) {
+            host = trimmed.substring(0, firstColon).trim()
+            port = trimmed.substring(firstColon + 1).toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        } else {
+            // Unbracketed IPv6 literal
+            host = trimmed
+            port = defaultPort
+        }
+    }
+    return if (host.isNotBlank()) host to port else null
 }

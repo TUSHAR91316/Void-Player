@@ -171,7 +171,7 @@ class VlcAudioPlayer internal constructor(
     private val playerDispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { r ->
         Thread(r, "VoidPlayer-VLC").apply { isDaemon = true }
     }.asCoroutineDispatcher(),
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) : AudioPlayer, com.tushar.voidplayer.sync.schedule.SyncablePlayer {
 
     constructor() : this(
@@ -478,7 +478,7 @@ class VlcAudioPlayer internal constructor(
     private var scheduledPlayJob: kotlinx.coroutines.Job? = null
 
     override fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 2.0f)
+        val clamped = if (speed.isFinite()) speed.coerceIn(0.5f, 2.0f) else 1.0f
         _playbackSpeed.value = clamped
         scope.launch {
             backend.setRate(effectiveRate())
@@ -488,18 +488,25 @@ class VlcAudioPlayer internal constructor(
 
     override fun playScheduled(song: Song, startAtLocalNanos: Long, positionMs: Long, rate: Float) {
         scheduledPlayJob?.cancel()
-        followedRate = rate
-        followedSongId = song.id
-        _currentQueue.value = listOf(song)
-        _currentSong.value = song
-        _currentPosition.value = positionMs.coerceAtLeast(0L)
+        val safeRate = if (rate.isFinite()) rate.coerceIn(0.5f, 2.0f) else 1.0f
+        val safePos = positionMs.coerceAtLeast(0L)
         scheduledPlayJob = scope.launch {
+            backend.pause()
+            _isPlaying.value = false
+            followedRate = safeRate
+            followedSongId = song.id
+            _currentQueue.value = listOf(song)
+            _currentSong.value = song
+            _currentPosition.value = safePos
             currentIndex = 0
+            livePosition = safePos to clockMs()
             val delayMs = (startAtLocalNanos - System.nanoTime()) / 1_000_000L
             if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
-            backend.playUri(song.uri, positionMs.coerceAtLeast(0L))
+            backend.playUri(song.uri, safePos)
+            applyOutputVolume(song)
+            applyCurrentEqualizer()
             backend.setRate(effectiveRate())
-            livePosition = positionMs.coerceAtLeast(0L) to clockMs()
+            livePosition = safePos to clockMs()
             _isPlaying.value = true
         }
     }
@@ -515,11 +522,12 @@ class VlcAudioPlayer internal constructor(
 
     private fun effectiveRate(): Float {
         val base = if (followedSongId != null) followedRate else _playbackSpeed.value
-        return (base * syncRateNudge).coerceIn(0.5f, 2.0f)
+        val product = base * syncRateNudge
+        return if (product.isFinite()) product.coerceIn(0.5f, 2.0f) else 1.0f
     }
 
     override fun setRateNudge(factor: Float) {
-        val nudge = factor.coerceIn(0.98f, 1.02f)
+        val nudge = if (factor.isFinite()) factor.coerceIn(0.98f, 1.02f) else 1.0f
         if (nudge == syncRateNudge) return
         syncRateNudge = nudge
         scope.launch { backend.setRate(effectiveRate()) }

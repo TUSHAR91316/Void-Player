@@ -85,19 +85,17 @@ class PlaybackService : MediaLibraryService() {
             return true
         }
         val pkg = controllerInfo.packageName
-        if (pkg == packageName || pkg in TRUSTED_MEDIA_PACKAGES) {
-            return true
-        }
-        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
             val mgr = getSystemService(android.media.session.MediaSessionManager::class.java)
-            runCatching {
+            val trustedBySystem = runCatching {
                 mgr?.isTrustedForMediaControl(
                     android.media.session.MediaSessionManager.RemoteUserInfo(pkg, -1, uid)
                 ) == true
             }.getOrDefault(false)
-        } else {
-            false
+            if (trustedBySystem) return true
         }
+        val uidPackages = runCatching { packageManager.getPackagesForUid(uid)?.toSet() }.getOrNull().orEmpty()
+        return pkg in uidPackages && (pkg == packageName || pkg in TRUSTED_MEDIA_PACKAGES)
     }
 
     private companion object {

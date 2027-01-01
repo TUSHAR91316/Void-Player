@@ -1,6 +1,6 @@
 # Privacy Policy for Void Player
 
-**Last Updated: September 8, 2026**
+**Last Updated: January 1, 2027**
 
 **Byte-Labs** ("we", "us", or "our") developed the **Void Player** application ("Application") as a free, high-fidelity music player. This Privacy Policy explains our practices regarding the collection, use, and disclosure of information when you use our Application on Windows and other supported platforms.
 

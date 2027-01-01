@@ -62,8 +62,13 @@ class VoidPlayerApp : Application() {
             playerContext = kotlinx.coroutines.Dispatchers.Main.immediate,
             getContentKey = { song -> contentKey(song.id, song.uri) },
             findLocalTrack = { entry ->
-                db.findSongUriByContentKey(entry.contentKey)
-                    ?: db.findSongsByTitle(entry.title).firstOrNull { (id, uri) -> contentKey(id, uri) == entry.contentKey }?.second
+                val cached = db.findSongUriByContentKey(entry.contentKey)?.takeIf { uriStr ->
+                    runCatching {
+                        contentResolver.openFileDescriptor(android.net.Uri.parse(uriStr), "r")?.use { true } ?: false
+                    }.getOrDefault(false)
+                }
+                cached ?: db.findSongsByTitle(entry.title)
+                    .firstOrNull { (id, uri) -> contentKey(id, uri) == entry.contentKey }?.second
             },
             getTrackSizeBytes = { song ->
                 runCatching {
@@ -74,21 +79,18 @@ class VoidPlayerApp : Application() {
             openTrackSlice = { song, offset, len ->
                 runCatching {
                     val uri = android.net.Uri.parse(song.uri)
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        var skipped = 0L
-                        while (skipped < offset) {
-                            val s = input.skip(offset - skipped)
-                            if (s <= 0) break
-                            skipped += s
+                    contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
+                            val channel = fis.channel
+                            val buf = java.nio.ByteBuffer.allocate(len)
+                            var pos = offset
+                            while (buf.hasRemaining()) {
+                                val r = channel.read(buf, pos)
+                                if (r <= 0) break
+                                pos += r
+                            }
+                            if (buf.position() == len) buf.array() else buf.array().copyOf(buf.position())
                         }
-                        val buf = ByteArray(len)
-                        var read = 0
-                        while (read < len) {
-                            val r = input.read(buf, read, len - read)
-                            if (r <= 0) break
-                            read += r
-                        }
-                        if (read == buf.size) buf else buf.copyOf(read)
                     }
                 }.getOrNull()
             },

@@ -206,12 +206,13 @@ class SyncFrameCipher(
         if (counter < nextCounter) {
             throw SecurityException("Replayed or out-of-order frame counter: $counter < $nextCounter")
         }
-        nextCounter = counter + 1L
         val nonce = buildNonce(directionByte, counter)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, nonce))
         if (aad.isNotEmpty()) cipher.updateAAD(aad)
-        return cipher.doFinal(framedCiphertext, 8, framedCiphertext.size - 8)
+        val plaintext = cipher.doFinal(framedCiphertext, 8, framedCiphertext.size - 8)
+        nextCounter = counter + 1L
+        return plaintext
     }
 
     private fun buildNonce(direction: Byte, counter: Long): ByteArray {

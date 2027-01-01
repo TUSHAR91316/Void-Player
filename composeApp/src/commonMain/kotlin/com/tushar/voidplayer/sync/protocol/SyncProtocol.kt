@@ -452,14 +452,14 @@ object SyncCodec {
         private var pos = 0
 
         private fun ensure(extra: Int) {
-            val needed = pos + extra
-            if (needed > SyncProtocol.MAX_FRAME_BYTES) {
+            if (extra < 0 || extra > SyncProtocol.MAX_FRAME_BYTES - pos) {
                 throw SyncCodecException("Encoded payload exceeds MAX_FRAME_BYTES")
             }
+            val needed = pos + extra
             if (needed <= buf.size) return
             var next = buf.size
-            while (next < needed) next *= 2
-            buf = buf.copyOf(minOf(next, SyncProtocol.MAX_FRAME_BYTES))
+            while (next < needed && next < SyncProtocol.MAX_FRAME_BYTES) next *= 2
+            buf = buf.copyOf(minOf(maxOf(next, needed), SyncProtocol.MAX_FRAME_BYTES))
         }
 
         fun writeByte(v: Int) {
@@ -550,7 +550,11 @@ object SyncCodec {
             return v
         }
 
-        fun readFloat(): Float = Float.fromBits(readInt())
+        fun readFloat(): Float {
+            val v = Float.fromBits(readInt())
+            if (!v.isFinite()) throw SyncCodecException("Non-finite float value: $v")
+            return v
+        }
 
         fun readBytes(maxLen: Int): ByteArray {
             val len = readInt()

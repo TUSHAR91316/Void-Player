@@ -44,6 +44,9 @@ internal class LinuxFolderWatcher(
             true
         } catch (_: Throwable) {
             running.set(false)
+            runCatching { watchService?.close() }
+            watchService = null
+            executor.shutdownNow()
             false
         }
     }
@@ -85,8 +88,9 @@ internal class LinuxFolderWatcher(
             val events = key.pollEvents()
             // Watch new folders too, or files still being copied into them are missed.
             events.filter { it.kind() == StandardWatchEventKinds.ENTRY_CREATE }.forEach { event ->
-                val created = (key.watchable() as Path).resolve(event.context() as Path).toFile()
-                count = registerRecursive(created, service, count)
+                val base = key.watchable() as? Path ?: return@forEach
+                val rel = event.context() as? Path ?: return@forEach
+                count = registerRecursive(base.resolve(rel).toFile(), service, count)
             }
             // Events that overflowed were lost, so they need a scan as well.
             val hasEvents = events.isNotEmpty()

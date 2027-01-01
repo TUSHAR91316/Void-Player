@@ -23,8 +23,8 @@ android {
         applicationId = appId
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "2.8.1"
+        versionCode = 16
+        versionName = "2.8.2"
 
         manifestPlaceholders["VOID_DISTRIBUTION"] = distribution
         buildConfigField("String", "DISTRIBUTION", "\"$distribution\"")

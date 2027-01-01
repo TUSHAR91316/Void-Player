@@ -2,6 +2,26 @@
 
 Notable changes to Void Player are recorded here. This file covers source changes; an entry does not imply that a release has been published.
 
+## [2.8.2] — 2027-01-01
+
+### Fixed
+
+- Listen Together: interrupted song transfers can no longer be mistaken for complete files. Downloads are written to a temporary file and verified before they play.
+- Listen Together: short or incomplete data chunks are requested again instead of stalling playback.
+- Listen Together: multiple devices on the same Wi-Fi network behind one IP address no longer interfere with each other's clock sync.
+- Listen Together: improved protection and stability against invalid numbers, bad encryption frames, oversized requests, and IPv6 addresses.
+- Listen Together: stopping a host session now closes pending join requests right away instead of waiting for them to time out.
+- Android: faster song sharing when hosting Listen Together, stricter media controller verification, and preserved cached songs if a library scan returns empty.
+- Android: cover-art picking limits memory usage on large images, and startup only asks for missing permissions.
+- Android: improved Wi-Fi lock handling and discovery stability when searching for nearby sessions.
+- Linux: followed songs now pause the previous local track during sync start, keep your volume leveling and equalizer settings, and use a monotonic clock so system time changes do not drift playback.
+- Linux: safer playlist deletion and folder watching.
+- Windows: improved cleanup when stopping or switching Listen Together sessions, revoked tracks are no longer served after leaving the queue, and IPv6 addresses work in manual join.
+
+### Documentation
+
+- Updated `SECURITY.md` and `PRIVACY_POLICY.md` to match current versions and storage paths.
+
 ## [2.8.1] — 2026-12-30
 
 ### Fixed

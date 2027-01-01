@@ -433,7 +433,13 @@ public static class SyncCodec
         return v;
     }
 
-    private static float ReadFloat(ReadOnlySpan<byte> p, ref int pos) => BitConverter.Int32BitsToSingle(ReadInt(p, ref pos));
+    private static float ReadFloat(ReadOnlySpan<byte> p, ref int pos)
+    {
+        float v = BitConverter.Int32BitsToSingle(ReadInt(p, ref pos));
+        if (!float.IsFinite(v))
+            throw new SyncCodecException($"Non-finite float value: {v}");
+        return v;
+    }
 
     private static byte[] ReadBytes(ReadOnlySpan<byte> p, ref int pos, int maxLen)
     {
@@ -578,8 +584,6 @@ public sealed class SyncFrameCipher(byte[] key, byte directionByte)
         long counter = BinaryPrimitives.ReadInt64BigEndian(framedCiphertext.AsSpan(0, 8));
         if (counter < _nextCounter)
             throw new CryptographicException($"Replayed frame counter: {counter} < {_nextCounter}");
-        _nextCounter = counter + 1;
-
         int cipherLen = framedCiphertext.Length - 24;
         byte[] nonce = BuildNonce(directionByte, counter);
         byte[] plaintext = new byte[cipherLen];
@@ -590,6 +594,7 @@ public sealed class SyncFrameCipher(byte[] key, byte directionByte)
             framedCiphertext.AsSpan(8 + cipherLen, 16),
             plaintext,
             aad);
+        _nextCounter = counter + 1;
         return plaintext;
     }
 

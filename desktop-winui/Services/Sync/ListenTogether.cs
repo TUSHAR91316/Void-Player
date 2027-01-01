@@ -104,7 +104,8 @@ public sealed class ListenTogether(
         UdpClock clock;
         try { clock = new UdpClock(address, port); }
         catch { listener.Stop(); throw; }
-        var clockKeys = new ConcurrentDictionary<IPAddress, byte[]>();
+        var clockKeys = new ConcurrentDictionary<IPAddress, List<byte[]>>();
+        object clockKeysLock = new();
         token.Register(() =>
         {
             listener.Stop();
@@ -123,12 +124,24 @@ public sealed class ListenTogether(
         {
             while (!token.IsCancellationRequested)
             {
-                try { clock.RespondOnce(ip => clockKeys.GetValueOrDefault(ip)); }
+                try
+                {
+                    clock.RespondOnce((ip, body, tag) =>
+                    {
+                        byte[][] candidates;
+                        lock (clockKeysLock)
+                        {
+                            if (!clockKeys.TryGetValue(ip, out var list)) return null;
+                            candidates = [.. list];
+                        }
+                        return candidates.FirstOrDefault(k => SyncCrypto.VerifyClockPacket(k, body, tag));
+                    });
+                }
                 catch (SocketException) { } // Timeout: nobody asked.
                 catch (ObjectDisposedException) { return; }
             }
         });
-        RunThread(() => AcceptLoop(listener, clockKeys, token));
+        RunThread(() => AcceptLoop(listener, clockKeys, clockKeysLock, token));
     }
 
     private static TcpListener OpenListener(IPAddress address)
@@ -142,7 +155,7 @@ public sealed class ListenTogether(
         throw new IOException("No free port for Listen Together");
     }
 
-    private void AcceptLoop(TcpListener listener, ConcurrentDictionary<IPAddress, byte[]> clockKeys, CancellationToken token)
+    private void AcceptLoop(TcpListener listener, ConcurrentDictionary<IPAddress, List<byte[]>> clockKeys, object clockKeysLock, CancellationToken token)
     {
         var failures = new ConcurrentDictionary<IPAddress, (int Count, DateTime Last)>();
         int open = 0;
@@ -153,8 +166,12 @@ public sealed class ListenTogether(
             catch (Exception) when (token.IsCancellationRequested) { return; }
             catch (Exception) { Thread.Sleep(50); continue; } // One bad connection must not end the session.
 
+            var nowUtc = DateTime.UtcNow;
+            foreach (var stale in failures.Where(kv => nowUtc - kv.Value.Last >= BanTime).Select(kv => kv.Key).ToList())
+                failures.TryRemove(stale, out _);
+
             var (count, last) = failures.GetValueOrDefault(conn.RemoteAddress);
-            bool banned = count >= MaxFailures && DateTime.UtcNow - last < BanTime;
+            bool banned = count >= MaxFailures && nowUtc - last < BanTime;
             if (banned || Volatile.Read(ref open) >= MaxConnections || _listeners.Count >= MaxListeners)
             {
                 conn.Dispose();
@@ -166,7 +183,7 @@ public sealed class ListenTogether(
             {
                 try
                 {
-                    if (ServeListener(conn, clockKeys, token)) failures.TryRemove(conn.RemoteAddress, out _);
+                    if (ServeListener(conn, clockKeys, clockKeysLock, token)) failures.TryRemove(conn.RemoteAddress, out _);
                     else failures.AddOrUpdate(conn.RemoteAddress, (1, DateTime.UtcNow), (_, old) => (old.Count + 1, DateTime.UtcNow));
                 }
                 finally { Interlocked.Decrement(ref open); }
@@ -175,7 +192,7 @@ public sealed class ListenTogether(
     }
 
     /// <summary>Returns false when the device was not let in.</summary>
-    private bool ServeListener(SyncConnection conn, ConcurrentDictionary<IPAddress, byte[]> clockKeys, CancellationToken token)
+    private bool ServeListener(SyncConnection conn, ConcurrentDictionary<IPAddress, List<byte[]>> clockKeys, object clockKeysLock, CancellationToken token)
     {
         var served = new ConcurrentDictionary<long, SyncTrack>();
         JoinPrompt? prompt = null;
@@ -192,7 +209,10 @@ public sealed class ListenTogether(
             if (keys == null) return false;
 
             clockKey = keys.KeyClock;
-            clockKeys[conn.RemoteAddress] = clockKey;
+            lock (clockKeysLock)
+            {
+                clockKeys.GetOrAdd(conn.RemoteAddress, _ => []).Add(clockKey);
+            }
             _listeners[conn] = listenerName;
             Update(token, () => Status = null);
             _ = Task.Run(() => SendUpdates(conn, served));
@@ -221,8 +241,18 @@ public sealed class ListenTogether(
         {
             conn.Dispose();
             _listeners.TryRemove(conn, out _);
-            // Only its own key: the same device may have joined again already.
-            if (clockKey != null) clockKeys.TryRemove(new KeyValuePair<IPAddress, byte[]>(conn.RemoteAddress, clockKey));
+            // Only its own key: another device behind the same NAT may still be connected.
+            if (clockKey != null)
+            {
+                lock (clockKeysLock)
+                {
+                    if (clockKeys.TryGetValue(conn.RemoteAddress, out var list))
+                    {
+                        list.Remove(clockKey);
+                        if (list.Count == 0) clockKeys.TryRemove(conn.RemoteAddress, out _);
+                    }
+                }
+            }
             Update(token, () => { if (prompt != null) _waiting.Remove(prompt); });
         }
     }
@@ -255,6 +285,9 @@ public sealed class ListenTogether(
 
     private void SendCurrentTrack(SyncConnection conn, SyncSnapshot now, ConcurrentDictionary<long, SyncTrack> served)
     {
+        var allowedIds = now.Upcoming.Select(t => t.TrackId).ToHashSet();
+        foreach (long staleId in served.Keys.Where(id => !allowedIds.Contains(id)).ToList())
+            served.TryRemove(staleId, out _);
         var entries = now.Upcoming
             .Select(t => (Track: t, Key: ContentKey(t.FilePath)))
             .Where(t => t.Key != null)
@@ -265,8 +298,13 @@ public sealed class ListenTogether(
         conn.Send(StateOf(now));
     }
 
-    // Tags can be longer than the protocol allows.
-    private static string Limit(string text) => text.Length <= 250 ? text : text[..250];
+    // Tags can be longer than the protocol allows; avoid splitting UTF-16 surrogate pairs.
+    private static string Limit(string text)
+    {
+        if (text.Length <= 250) return text;
+        int end = char.IsHighSurrogate(text[249]) ? 249 : 250;
+        return text[..end];
+    }
 
     private static SyncMessage.State StateOf(SyncSnapshot now) => new(
         CurrentTrackId(now), now.IsPlaying, now.AtNanos, now.PositionMs, now.Rate, 0L);
@@ -274,8 +312,12 @@ public sealed class ListenTogether(
     private void Offer(SyncConnection conn, SyncTrack track, ConcurrentDictionary<long, SyncTrack> served)
     {
         if (ContentKey(track.FilePath) is not { } key) return;
+        long size;
+        try { size = new FileInfo(track.FilePath).Length; }
+        catch (Exception) { return; }
+        if (size <= 0) return;
         served[track.TrackId] = track;
-        conn.Send(new SyncMessage.TrackOffer(track.TrackId, key, new FileInfo(track.FilePath).Length, "audio/*"));
+        conn.Send(new SyncMessage.TrackOffer(track.TrackId, key, size, "audio/*"));
     }
 
     /// <summary>An empty answer says the song is not available.</summary>
@@ -381,7 +423,7 @@ public sealed class ListenTogether(
                 await control;
                 await clockThread;
                 await player.RunAsync(() => { player.StopFollowing(); return true; });
-                foreach (string file in Directory.EnumerateFiles(cacheDirectory, "*.bin"))
+                foreach (string file in Directory.EnumerateFiles(cacheDirectory, "*.bin*"))
                     try { File.Delete(file); } catch (IOException) { }
             }
         }
@@ -394,7 +436,7 @@ public sealed class ListenTogether(
             try
             {
                 clock.SendPing(host, key);
-                if (clock.ReceivePong(key) is { } sample) follower.RecordClock(sample);
+                if (clock.ReceivePong(key, host) is { } sample) follower.RecordClock(sample);
             }
             catch (SocketException) { } // Lost packet: the next one follows.
             token.WaitHandle.WaitOne(pings < ClockSync.BurstSize ? 30 : 500);
@@ -440,6 +482,7 @@ public sealed class ListenTogether(
         }
 
         private string FileFor(string contentKey) => Path.Combine(owner.cacheDirectory, contentKey + ".bin");
+        private string PartFileFor(string contentKey) => Path.Combine(owner.cacheDirectory, contentKey + ".bin.part");
 
         private void OnOffer(SyncMessage.TrackOffer offer)
         {
@@ -454,7 +497,9 @@ public sealed class ListenTogether(
             }
 
             string received = FileFor(offer.ContentKey);
-            string? path = owner.localFilesByTitle(entry.Title).Append(received).FirstOrDefault(p => owner.ContentKey(p) == offer.ContentKey);
+            string partPath = PartFileFor(offer.ContentKey);
+            string? path = owner.localFilesByTitle(entry.Title).Append(received)
+                .FirstOrDefault(p => owner.ContentKey(p) == offer.ContentKey && new FileInfo(p).Length == offer.SizeBytes);
             if (path != null)
             {
                 _tracks[offer.TrackId] = new IncomingTrack(entry, null, path);
@@ -465,6 +510,7 @@ public sealed class ListenTogether(
             if (offer.SizeBytes is < 1 or > MaxCacheBytes) return;
             MakeRoom(offer.SizeBytes);
             File.Delete(received);
+            File.Delete(partPath);
             // shortcut: waits for the whole file, play while loading if big files take too long
             var track = new IncomingTrack(entry, new ChunkStore(offer.ContentKey, offer.SizeBytes), null);
             _tracks[offer.TrackId] = track;
@@ -492,9 +538,10 @@ public sealed class ListenTogether(
                 _tracks.TryRemove(chunk.TrackId, out _); // Not available now; a later offer starts again.
                 return;
             }
-            if (chunk.Offset + chunk.Bytes.Length > store.TotalSizeBytes) return;
-            string path = FileFor(store.ContentKey);
-            using (var file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write))
+            if (chunk.Offset < 0 || chunk.Offset > store.TotalSizeBytes || chunk.Bytes.Length > store.TotalSizeBytes - chunk.Offset) return;
+            string partPath = PartFileFor(store.ContentKey);
+            string finalPath = FileFor(store.ContentKey);
+            using (var file = new FileStream(partPath, FileMode.OpenOrCreate, FileAccess.Write))
             {
                 file.Position = chunk.Offset;
                 file.Write(chunk.Bytes);
@@ -502,10 +549,30 @@ public sealed class ListenTogether(
             store.MarkReceived(chunk.Offset, chunk.Bytes.Length);
             if (!store.IsComplete())
             {
-                RequestNext(track);
+                long expectedEnd = Math.Min(
+                    store.TotalSizeBytes,
+                    ((chunk.Offset / SyncProtocolConstants.MaxChunkBytes) + 1L) * SyncProtocolConstants.MaxChunkBytes);
+                long actualEnd = chunk.Offset + chunk.Bytes.Length;
+                if (actualEnd < expectedEnd)
+                {
+                    int remaining = (int)Math.Min(expectedEnd - actualEnd, SyncProtocolConstants.MaxChunkBytes);
+                    conn.Send(new SyncMessage.ChunkRequest(chunk.TrackId, actualEnd, remaining));
+                }
+                else
+                {
+                    RequestNext(track);
+                }
                 return;
             }
-            track.Path = path;
+            var info = new FileInfo(partPath);
+            if (!info.Exists || info.Length != store.TotalSizeBytes || SyncCrypto.ComputeContentKey(partPath) != store.ContentKey)
+            {
+                try { File.Delete(partPath); } catch (IOException) { }
+                _tracks.TryRemove(chunk.TrackId, out _);
+                return;
+            }
+            File.Move(partPath, finalPath, overwrite: true);
+            track.Path = finalPath;
             conn.Send(new SyncMessage.Ready(chunk.TrackId, track.Entry.DurationMs));
         }
 
@@ -596,6 +663,7 @@ public sealed class ListenTogether(
         if (session == null) return;
         // Sending the goodbye and closing sockets can block, and this is called from the UI.
         Task.Run(session.Cancel).Wait(1_000);
+        session.Dispose();
         Changed?.Invoke();
     }
 
