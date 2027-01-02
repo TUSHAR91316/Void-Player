@@ -4,9 +4,9 @@
 
 | Version | Status |
 |---|---|
-| 2.2.x | Actively maintained |
-| 2.1.x | Critical security fixes only |
-| 2.0.x and earlier | End of life — no further updates |
+| 2.8.x | Actively maintained |
+| 2.7.x | Critical security fixes only |
+| 2.6.x and earlier | End of life — no further updates |
 
 ---
 
@@ -17,7 +17,7 @@ Void Player is designed to operate entirely without internet connectivity:
 - All audio parsing, playback, metadata extraction, and AI categorization runs on the user's device.
 - No telemetry, crash reporters, analytics SDKs, or advertising networks are included.
 - No user account or authentication is required.
-- User data (playlists, favorites, folder history, EQ settings) is stored in local app-private storage (`SharedPreferences` on Android, property files under `~/.voidplayer/` on Desktop) and is never transmitted.
+- User data (playlists, favorites, folder history, EQ settings) is stored in local app-private storage (Android SQLite + `SharedPreferences`, Windows `%LocalAppData%\VoidPlayer`, Linux XDG data/config directories) and is never transmitted.
 
 ---
 
@@ -64,7 +64,7 @@ The following are within scope for this security policy:
 - APK or binary integrity issues.
 - Unauthorized filesystem access or path traversal vulnerabilities.
 - Memory safety issues in native audio components (DSP, effects processing).
-- Window manager or overlay service security issues (`OverlayService`).
+- Android media session controller validation and foreground service security issues (`PlaybackService`).
 - Issues that allow one app to access another app's private storage.
 
 The following are outside scope:

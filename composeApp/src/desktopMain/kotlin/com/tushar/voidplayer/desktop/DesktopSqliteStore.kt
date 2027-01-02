@@ -85,7 +85,10 @@ internal class DesktopSqliteStore(private val dbFile: File) {
     }
 
     private fun <T> withConnection(block: (Connection) -> T): T {
-        return DriverManager.getConnection("jdbc:sqlite:${dbFile.absolutePath}").use(block)
+        return DriverManager.getConnection("jdbc:sqlite:${dbFile.absolutePath}").use { conn ->
+            conn.createStatement().use { st -> st.execute("PRAGMA busy_timeout=5000;") }
+            block(conn)
+        }
     }
 
     fun getMonitoredFolders(): List<String> = withConnection { conn ->
@@ -271,13 +274,22 @@ internal class DesktopSqliteStore(private val dbFile: File) {
     }
 
     fun deletePlaylist(playlistId: String) = withConnection { conn ->
-        conn.prepareStatement("DELETE FROM playlist_songs WHERE playlist_id = ?").use { ps ->
-            ps.setString(1, playlistId)
-            ps.executeUpdate()
-        }
-        conn.prepareStatement("DELETE FROM playlists WHERE id = ?").use { ps ->
-            ps.setString(1, playlistId)
-            ps.executeUpdate()
+        conn.autoCommit = false
+        try {
+            conn.prepareStatement("DELETE FROM playlist_songs WHERE playlist_id = ?").use { ps ->
+                ps.setString(1, playlistId)
+                ps.executeUpdate()
+            }
+            conn.prepareStatement("DELETE FROM playlists WHERE id = ?").use { ps ->
+                ps.setString(1, playlistId)
+                ps.executeUpdate()
+            }
+            conn.commit()
+        } catch (t: Throwable) {
+            runCatching { conn.rollback() }
+            throw t
+        } finally {
+            conn.autoCommit = true
         }
     }
 

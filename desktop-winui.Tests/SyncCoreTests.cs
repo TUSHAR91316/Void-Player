@@ -134,4 +134,20 @@ public class SyncCoreTests
             Assert.InRange(offset, -120, 120);
         }
     }
+
+    [Fact]
+    public void RejectsNonFiniteFloatsAndDoesNotAdvanceCounterOnForgedFrame()
+    {
+        byte[] nanPayload = SyncCodec.EncodePayload(new SyncMessage.State(1, true, 0, 0, float.NaN, 1));
+        Assert.Throws<SyncCodecException>(() => SyncCodec.DecodePayload(SyncMessageType.State, nanPayload));
+
+        byte[] key = Enumerable.Range(0, SyncCrypto.KeyBytes).Select(i => (byte)i).ToArray();
+        var tx = new SyncFrameCipher(key, SyncFrameCipher.DirHostToListener);
+        var rx = new SyncFrameCipher(key, SyncFrameCipher.DirHostToListener);
+        byte[] valid = tx.Encrypt("ok"u8.ToArray());
+        byte[] forged = valid.ToArray();
+        forged[^1] ^= 0xFF;
+        Assert.ThrowsAny<Exception>(() => rx.Decrypt(forged));
+        Assert.Equal("ok"u8.ToArray(), rx.Decrypt(valid));
+    }
 }

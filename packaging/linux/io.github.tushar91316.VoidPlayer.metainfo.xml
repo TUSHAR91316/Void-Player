@@ -21,6 +21,11 @@
   </developer>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="2.8.2" date="2027-01-01">
+      <description>
+        <p>Improved Listen Together download verification, clock sync across devices on the same network, and Linux playback sync.</p>
+      </description>
+    </release>
     <release version="2.8.1" date="2026-12-30">
       <description>
         <p>Listen Together stays in sync after a network delay and no longer freezes when a device loses its Wi-Fi.</p>

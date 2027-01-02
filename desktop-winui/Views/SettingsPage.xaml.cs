@@ -83,15 +83,51 @@ public sealed partial class SettingsPage : Page, INotifyPropertyChanged
 
     private void OnSyncJoinClick(object sender, RoutedEventArgs e)
     {
-        string[] parts = SyncAddressBox.Text.Trim().Split(':');
+        string raw = SyncAddressBox.Text.Trim();
         int port = SyncProtocolConstants.DefaultPortStart;
-        if (parts[0].Length == 0 || parts.Length > 2 || (parts.Length == 2 && !(int.TryParse(parts[1], out port) && port is > 0 and < 65536)))
+        string host = "";
+        bool valid = false;
+
+        if (raw.StartsWith('['))
         {
-            SyncStatusText.Text = "Enter the address that the host shows, like 192.168.1.5:47100";
+            int close = raw.IndexOf(']');
+            if (close > 1)
+            {
+                host = raw[1..close].Trim();
+                string rest = raw[(close + 1)..];
+                if (rest.Length == 0) valid = host.Length > 0;
+                else if (rest.StartsWith(':') && int.TryParse(rest[1..], out port) && port is > 0 and < 65536)
+                    valid = host.Length > 0;
+            }
+        }
+        else
+        {
+            int firstColon = raw.IndexOf(':');
+            int lastColon = raw.LastIndexOf(':');
+            if (firstColon == -1)
+            {
+                host = raw;
+                valid = host.Length > 0;
+            }
+            else if (firstColon == lastColon)
+            {
+                host = raw[..firstColon].Trim();
+                valid = host.Length > 0 && int.TryParse(raw[(firstColon + 1)..], out port) && port is > 0 and < 65536;
+            }
+            else
+            {
+                host = raw;
+                valid = host.Length > 0;
+            }
+        }
+
+        if (!valid)
+        {
+            SyncStatusText.Text = "Enter the address that the host shows, like 192.168.1.5:47100 or [::1]:47100";
             SyncStatusText.Visibility = Visibility.Visible;
             return;
         }
-        ViewModel?.ListenTogether.Join(parts[0], port);
+        ViewModel?.ListenTogether.Join(host, port);
     }
 
     private void OnSyncStopClick(object sender, RoutedEventArgs e) => ViewModel?.ListenTogether.Stop();

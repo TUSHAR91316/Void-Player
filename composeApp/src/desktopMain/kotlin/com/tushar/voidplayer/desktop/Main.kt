@@ -118,6 +118,8 @@ fun main(args: Array<String>) {
 
         Window(
             onCloseRequest = {
+                ioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+                listenTogether.close()
                 mpris.stop()
                 player.cleanUp()
                 exitApplication()

@@ -1179,7 +1179,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer, com.tushar
     private var followedRate = 1.0f
 
     override fun setPlaybackSpeed(speed: Float) {
-        val safeSpeed = speed.coerceIn(0.25f, 3.0f)
+        val safeSpeed = if (speed.isFinite()) speed.coerceIn(0.25f, 3.0f) else 1.0f
         _playbackSpeed.value = safeSpeed
         applyEffectiveSpeed()
         saveAudioSettings()
@@ -1187,7 +1187,8 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer, com.tushar
 
     private fun applyEffectiveSpeed() {
         val base = if (followedSongId != null) followedRate else _playbackSpeed.value
-        val effective = (base * syncRateNudge).coerceIn(0.25f, 3.0f)
+        val product = base * syncRateNudge
+        val effective = if (product.isFinite()) product.coerceIn(0.25f, 3.0f) else 1.0f
         try {
             player.setPlaybackSpeed(effective)
         } catch (e: Throwable) {
@@ -1200,7 +1201,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer, com.tushar
         scheduledPlayJob?.cancel()
         activeTrackId = null // The host's songs stay out of the listening stats.
         followedSongId = song.id
-        followedRate = rate
+        followedRate = if (rate.isFinite()) rate.coerceIn(0.25f, 3.0f) else 1.0f
         player.setWakeMode(C.WAKE_MODE_NETWORK) // Following needs the clock and Wi-Fi while the screen is off.
         // The transition listener looks the current song up in this list.
         playlist = listOf(song)
@@ -1219,6 +1220,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer, com.tushar
             positionMs.coerceAtLeast(0L)
         )
         applyEffectiveSpeed()
+        startPlaybackService()
         player.prepare()
         loadArtworkForSong(song)
         scheduledPlayJob = scope.launch {
@@ -1232,7 +1234,7 @@ class AndroidAudioPlayer(private val context: Context) : AudioPlayer, com.tushar
         if (player.playbackState == Player.STATE_IDLE) null else player.currentPosition
 
     override fun setRateNudge(factor: Float) {
-        val nudge = factor.coerceIn(0.98f, 1.02f)
+        val nudge = if (factor.isFinite()) factor.coerceIn(0.98f, 1.02f) else 1.0f
         if (nudge == syncRateNudge) return
         syncRateNudge = nudge
         applyEffectiveSpeed()

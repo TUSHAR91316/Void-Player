@@ -1,0 +1,5 @@
+- Listen Together now verifies downloads before playing them and retries incomplete chunks.
+- Multiple devices on the same network no longer disrupt each other's clock sync.
+- Faster song sharing when hosting on Android and better Wi-Fi lock handling.
+- Fixed session cleanup, IPv6 manual addresses, and bad network input handling.
+- Kept cached songs if a library scan returns empty, and capped cover-art import memory.

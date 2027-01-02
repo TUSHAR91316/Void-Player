@@ -13,6 +13,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.IntentSenderRequest
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.activity.result.ActivityResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -94,10 +96,22 @@ class MainActivity : ComponentActivity() {
                 callback?.invoke(null)
                 return@registerForActivityResult
             }
-            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            lifecycleScope.launch(Dispatchers.IO) {
                 val processed = runCatching {
-                    contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?.let { ArtworkStore.downsampleToJpeg(it) ?: it }
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        val maxBytes = 25 * 1024 * 1024
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val r = stream.read(buf)
+                            if (r < 0) break
+                            total += r
+                            if (total > maxBytes) return@use null
+                            out.write(buf, 0, r)
+                        }
+                        out.toByteArray()
+                    }?.let { ArtworkStore.downsampleToJpeg(it) ?: it }
                 }.getOrNull()
                 withContext(Dispatchers.Main) {
                     callback(processed)
@@ -182,7 +196,12 @@ class MainActivity : ComponentActivity() {
             permissions.add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
         
-        permissionLauncher.launch(permissions.toTypedArray())
+        val missingPermissions = permissions.filter {
+            ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (missingPermissions.isNotEmpty()) {
+            permissionLauncher.launch(missingPermissions.toTypedArray())
+        }
 
         // Apply the saved theme before the first frame so Classic users never see Graphite flash.
         com.tushar.voidplayer.ui.theme.VoidTheme.mode =

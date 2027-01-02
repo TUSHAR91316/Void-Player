@@ -126,7 +126,7 @@ class SyncServer(
     private val activeConnections = AtomicInteger(0)
     private val failedAttemptsByIp = ConcurrentHashMap<String, IpPenalty>()
 
-    private data class IpPenalty(val failures: Int, val blockedUntilMs: Long)
+    private data class IpPenalty(val failures: Int, val lastAttemptMs: Long, val blockedUntilMs: Long)
 
     val isClosed: Boolean get() = serverSocket.isClosed
 
@@ -147,14 +147,15 @@ class SyncServer(
 
     fun recordAuthFailure(ip: String, nowMs: Long = System.currentTimeMillis()) {
         if (ip.isBlank()) return
+        pruneExpiredPenalties(nowMs)
         failedAttemptsByIp.compute(ip) { _, prev ->
-            val current = if (prev == null || nowMs > prev.blockedUntilMs && prev.failures >= MAX_FAILURES) {
+            val current = if (prev == null || nowMs - prev.lastAttemptMs > BAN_DURATION_MS) {
                 1
             } else {
                 prev.failures + 1
             }
             val blockedUntil = if (current >= MAX_FAILURES) nowMs + BAN_DURATION_MS else 0L
-            IpPenalty(current, blockedUntil)
+            IpPenalty(current, nowMs, blockedUntil)
         }
     }
 
@@ -165,8 +166,16 @@ class SyncServer(
     fun isBlocked(ip: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val entry = failedAttemptsByIp[ip] ?: return false
         if (entry.blockedUntilMs > nowMs) return true
-        if (entry.blockedUntilMs in 1..nowMs) failedAttemptsByIp.remove(ip)
+        if (entry.blockedUntilMs in 1..nowMs || nowMs - entry.lastAttemptMs > BAN_DURATION_MS) {
+            failedAttemptsByIp.remove(ip)
+        }
         return false
+    }
+
+    private fun pruneExpiredPenalties(nowMs: Long) {
+        failedAttemptsByIp.entries.removeIf { (_, entry) ->
+            entry.blockedUntilMs <= nowMs && nowMs - entry.lastAttemptMs > BAN_DURATION_MS
+        }
     }
 
     override fun close() {

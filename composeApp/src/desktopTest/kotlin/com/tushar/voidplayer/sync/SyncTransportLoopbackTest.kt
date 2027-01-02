@@ -34,6 +34,8 @@ class SyncTransportLoopbackTest {
             val hostClock = UdpClockChannel(0)
             val listenerClock = UdpClockChannel(0)
             val sampleTrack = ByteArray(100_000) { (it % 251).toByte() }
+            val sampleFile = File(cacheDir, "source.bin").apply { writeBytes(sampleTrack) }
+            val sampleContentKey = com.tushar.voidplayer.sync.crypto.SyncCrypto.computeContentKey(sampleFile)
 
             var hostCode: String? = null
             var listenerCode: String? = null
@@ -53,7 +55,7 @@ class SyncTransportLoopbackTest {
                     ) ?: error("Host handshake failed")
 
                     hostKeysCopy = result.second.keyClock
-                    it.send(SyncMessage.TrackOffer(1L, "deadbeef", sampleTrack.size.toLong(), "audio/flac", -3.0f))
+                    it.send(SyncMessage.TrackOffer(1L, sampleContentKey, sampleTrack.size.toLong(), "audio/flac", -3.0f))
                     val have = it.receive() as SyncMessage.HaveTrack
                     assertEquals(HaveStatus.NONE, have.status)
 
@@ -102,7 +104,7 @@ class SyncTransportLoopbackTest {
                 assertTrue(clockSync.isSynced)
 
                 val offer = conn.receive() as SyncMessage.TrackOffer
-                assertEquals("deadbeef", offer.contentKey)
+                assertEquals(sampleContentKey, offer.contentKey)
                 conn.send(SyncMessage.HaveTrack(offer.trackId, HaveStatus.NONE, 0L))
 
                 val chunkStore = ChunkStore(offer.contentKey, offer.sizeBytes)
@@ -114,6 +116,7 @@ class SyncTransportLoopbackTest {
                     chunkStore.markReceived(chunk.offset, chunk.bytes.size)
                 }
                 assertTrue(chunkStore.isComplete())
+                assertTrue(diskCache.markComplete(offer.contentKey, offer.sizeBytes))
                 val restored = diskCache.fileFor(offer.contentKey).readBytes()
                 assertContentEquals(sampleTrack, restored)
 

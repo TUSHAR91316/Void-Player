@@ -3,7 +3,7 @@ package com.tushar.voidplayer.utils
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 
 internal object JvmHttpClient {
 
@@ -32,7 +32,7 @@ internal object JvmHttpClient {
     ): Pair<Int, String?> {
         var connection: HttpURLConnection? = null
         return try {
-            val url = URL(urlString)
+            val url = URI(urlString).toURL()
             if (!url.protocol.equals("https", ignoreCase = true)) {
                 return -1 to null
             }

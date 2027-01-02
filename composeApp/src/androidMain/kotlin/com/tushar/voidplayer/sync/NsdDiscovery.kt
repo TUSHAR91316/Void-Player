@@ -84,6 +84,8 @@ class NsdDiscovery(context: Context) {
     private var discoveryListener: NsdManager.DiscoveryListener? = null
 
     private val discoveredMap = ConcurrentHashMap<String, DiscoveredSyncSession>()
+    private val resolveQueue = ArrayDeque<NsdServiceInfo>()
+    private var resolving = false
     private val _sessions = MutableStateFlow<List<DiscoveredSyncSession>>(emptyList())
     val sessions: StateFlow<List<DiscoveredSyncSession>> = _sessions.asStateFlow()
 
@@ -114,12 +116,13 @@ class NsdDiscovery(context: Context) {
         val listener = registrationListener ?: return
         registrationListener = null
         runCatching { nsdManager?.unregisterService(listener) }
-        locks.releaseAll()
+        if (discoveryListener == null) locks.releaseWifiLock()
     }
 
     fun startDiscovery() {
         stopDiscovery()
         val mgr = nsdManager ?: return
+        locks.acquireWifiLock()
         locks.acquireMulticastLock()
         discoveredMap.clear()
         _sessions.value = emptyList()
@@ -133,12 +136,40 @@ class NsdDiscovery(context: Context) {
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (serviceInfo.serviceType != SyncProtocol.MDNS_SERVICE_TYPE) return
-                @Suppress("DEPRECATION")
-                mgr.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(si: NsdServiceInfo, errorCode: Int) {}
-                    override fun onServiceResolved(resolved: NsdServiceInfo) {
-                        val host = resolved.host ?: return
+                if (serviceInfo.serviceType.trimEnd('.') != SyncProtocol.MDNS_SERVICE_TYPE.trimEnd('.')) return
+                enqueueResolve(mgr, serviceInfo)
+            }
+
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                if (discoveredMap.remove(serviceInfo.serviceName) != null) {
+                    _sessions.value = discoveredMap.values.sortedBy { it.sessionName }
+                }
+            }
+        }
+        discoveryListener = listener
+        runCatching { mgr.discoverServices(SyncProtocol.MDNS_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) }
+    }
+
+    private fun enqueueResolve(mgr: NsdManager, info: NsdServiceInfo) {
+        val next = synchronized(resolveQueue) {
+            resolveQueue.addLast(info)
+            if (resolving) return
+            resolving = true
+            resolveQueue.removeFirst()
+        }
+        resolveNext(mgr, next)
+    }
+
+    private fun resolveNext(mgr: NsdManager, info: NsdServiceInfo) {
+        @Suppress("DEPRECATION")
+        val started = runCatching {
+            mgr.resolveService(info, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(si: NsdServiceInfo, errorCode: Int) {
+                    finishResolve(mgr)
+                }
+                override fun onServiceResolved(resolved: NsdServiceInfo) {
+                    val host = resolved.host
+                    if (host != null) {
                         val attrs = resolved.attributes
                         val name = attrs["n"]?.decodeToString()?.takeIf { it.isNotBlank() } ?: resolved.serviceName
                         val id = attrs["id"]?.decodeToString().orEmpty()
@@ -153,23 +184,37 @@ class NsdDiscovery(context: Context) {
                         )
                         _sessions.value = discoveredMap.values.sortedBy { it.sessionName }
                     }
-                })
-            }
-
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                if (discoveredMap.remove(serviceInfo.serviceName) != null) {
-                    _sessions.value = discoveredMap.values.sortedBy { it.sessionName }
+                    finishResolve(mgr)
                 }
+            })
+        }.isSuccess
+        if (!started) finishResolve(mgr)
+    }
+
+    private fun finishResolve(mgr: NsdManager) {
+        val next = synchronized(resolveQueue) {
+            if (resolveQueue.isEmpty() || discoveryListener == null) {
+                resolveQueue.clear()
+                resolving = false
+                null
+            } else {
+                resolveQueue.removeFirst()
             }
         }
-        discoveryListener = listener
-        runCatching { mgr.discoverServices(SyncProtocol.MDNS_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) }
+        if (next != null) resolveNext(mgr, next)
     }
 
     fun stopDiscovery() {
-        val listener = discoveryListener ?: return
+        val listener = discoveryListener
         discoveryListener = null
-        runCatching { nsdManager?.stopServiceDiscovery(listener) }
+        synchronized(resolveQueue) {
+            resolveQueue.clear()
+            resolving = false
+        }
+        if (listener != null) {
+            runCatching { nsdManager?.stopServiceDiscovery(listener) }
+        }
         locks.releaseMulticastLock()
+        if (registrationListener == null) locks.releaseWifiLock()
     }
 }

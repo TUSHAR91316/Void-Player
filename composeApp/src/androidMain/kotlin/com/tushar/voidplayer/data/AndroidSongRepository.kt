@@ -242,7 +242,9 @@ class AndroidSongRepository(
             }
         }
         persistTagCache(songs.map { "media:${it.id}" }, prefix = "media:")
-        runCatching { db.replaceSongsSnapshot(songs) }
+        if (songs.isNotEmpty()) {
+            runCatching { db.replaceSongsSnapshot(songs) }
+        }
         songs
     }
 

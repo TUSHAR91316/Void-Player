@@ -40,6 +40,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
@@ -147,13 +148,19 @@ class ListenTogetherManager(
     }
 
     private val listeners = ConcurrentHashMap<String, ConnectedListener>()
-    private val clockKeysByIp = ConcurrentHashMap<InetAddress, ByteArray>()
+    private val pendingConnections = ConcurrentHashMap.newKeySet<SyncConnection>()
+    private val clockKeysByIp = ConcurrentHashMap<InetAddress, CopyOnWriteArrayList<ByteArray>>()
 
     override fun startHostSession(name: String?) {
         stopSession()
         if (!name.isNullOrBlank()) _sessionName.value = name.trim().take(32)
         val srv = SyncServer(bindAddress)
-        val udp = UdpClockChannel(srv.port, nanoClock)
+        val udp = try {
+            UdpClockChannel(srv.port, nanoClock, bindAddress)
+        } catch (t: Throwable) {
+            srv.close()
+            throw t
+        }
         server = srv
         clockChannel = udp
 
@@ -167,7 +174,9 @@ class ListenTogetherManager(
         hostClockJob = scope.launch {
             while (isActive) {
                 runCatching {
-                    udp.respondOnce { addr, _ -> clockKeysByIp[addr] }
+                    udp.respondOnce { addr, _, body, tag ->
+                        clockKeysByIp[addr]?.firstOrNull { SyncCrypto.verifyClockPacket(it, body, tag) }
+                    }
                 }
             }
         }
@@ -198,7 +207,8 @@ class ListenTogetherManager(
         var prompt: PendingJoinPrompt? = null
         var updates: Job? = null
         val remoteIp = conn.remoteAddress
-        val ipStr = remoteIp?.hostAddress.orEmpty()
+        val ipStr = remoteIp.hostAddress.orEmpty()
+        pendingConnections.add(conn)
         try {
             val handshake = SyncHandshake.performHostHandshake(
                 conn = conn,
@@ -215,9 +225,10 @@ class ListenTogetherManager(
                     updateWaitingJoins { add(waiting) }
                 }
             )
+            pendingConnections.remove(conn)
             updateWaitingJoins { remove(prompt) }
             if (handshake == null) {
-                srv.recordAuthFailure(ipStr)
+                if (!srv.isClosed) srv.recordAuthFailure(ipStr)
                 conn.close()
                 return
             }
@@ -226,7 +237,7 @@ class ListenTogetherManager(
             val (id, keys) = handshake
             listenerId = id
             clockKey = keys.keyClock
-            if (remoteIp != null) clockKeysByIp[remoteIp] = keys.keyClock
+            clockKeysByIp.computeIfAbsent(remoteIp) { CopyOnWriteArrayList() }.add(keys.keyClock)
 
             listeners[id] = ConnectedListener(conn, SyncDeviceStatus(id, prompt?.deviceName.orEmpty(), "Syncing", 0f, 0f, 0))
             publishDeviceList()
@@ -244,7 +255,7 @@ class ListenTogetherManager(
                     is SyncMessage.Report -> {
                         listeners[id]?.let { entry ->
                             entry.status = entry.status.copy(
-                                state = if (abs(msg.measuredErrorMs) <= IN_SYNC_MS && msg.rttMs < IN_SYNC_MS) "In sync" else "Syncing",
+                                state = if (abs(msg.measuredErrorMs) <= IN_SYNC_MS && msg.rttMs >= 0f && msg.rttMs < IN_SYNC_MS) "In sync" else "Syncing",
                                 offsetMs = msg.measuredErrorMs,
                                 jitterMs = msg.rttMs, // Listeners send the jitter in this field.
                                 outputDelayMs = msg.outputDelayMs
@@ -259,13 +270,19 @@ class ListenTogetherManager(
         } catch (_: Throwable) {
             // Connection dropped
         } finally {
+            pendingConnections.remove(conn)
             updateWaitingJoins { remove(prompt) }
             if (listenerId != null) {
                 listeners.remove(listenerId)
                 publishDeviceList()
             }
-            // Only its own key: the same device may have joined again already.
-            if (remoteIp != null && clockKey != null) clockKeysByIp.remove(remoteIp, clockKey)
+            // Only its own key: another device behind the same NAT may still be connected.
+            if (clockKey != null) {
+                clockKeysByIp[remoteIp]?.let { list ->
+                    list.remove(clockKey)
+                    if (list.isEmpty()) clockKeysByIp.remove(remoteIp, list)
+                }
+            }
             conn.close()
             updates?.cancel()
             srv.releaseConnectionSlot()
@@ -313,19 +330,27 @@ class ListenTogetherManager(
     private suspend fun sendUpdates(conn: SyncConnection) {
         var sentTrack = player.currentSong.value?.id
         var sentPlaying = player.isPlaying.value
-        runCatching { sendCurrentTrack(conn) }
+        try {
+            sendCurrentTrack(conn)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+        }
         var tick = 0
         while (true) {
             delay(HOST_TICK_MS) // Also ends the loop once the device is gone.
             val track = player.currentSong.value?.id
             val playing = player.isPlaying.value
-            runCatching {
+            try {
                 if (track != sentTrack) {
                     sendCurrentTrack(conn)
                 } else if (playing != sentPlaying || ++tick % HOST_TICKS_PER_STATE == 0) {
                     // The regular state also carries seeks and speed changes.
                     conn.send(buildStateMessage())
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
             }
             sentTrack = track
             sentPlaying = playing
@@ -360,11 +385,17 @@ class ListenTogetherManager(
         server?.close() // Before the devices, so one that joins right now sees it.
         server = null
         // No goodbye: sending one waits for a device that lost its Wi-Fi, and closing already tells the others.
+        synchronized(waitingJoins) {
+            waitingJoins.forEach { it.deny() }
+            waitingJoins.clear()
+            _pendingHostApproval.value = null
+        }
+        pendingConnections.forEach { it.close() }
+        pendingConnections.clear()
         listeners.values.forEach { it.conn.close() }
         listeners.clear()
         clockKeysByIp.clear()
         _connectedDevices.value = emptyList()
-        updateWaitingJoins { clear() }
         _hostAddressDisplay.value = null
         onUnadvertiseHost()
         clockChannel?.close()
@@ -465,7 +496,7 @@ class ListenTogetherManager(
                 while (isActive) {
                     runCatching {
                         udp.sendPing(host, port, keyClock)
-                        udp.receivePong(keyClock)?.let(follower::recordClock)
+                        udp.receivePong(keyClock, host, port)?.let(follower::recordClock)
                     }
                     delay(if (++pings < ClockSync.BURST_SIZE) 30L else 500L)
                 }
@@ -534,6 +565,7 @@ class ListenTogetherManager(
 
         private fun onOffer(offer: SyncMessage.TrackOffer) {
             val entry = entries.firstOrNull { it.trackId == offer.trackId && it.contentKey == offer.contentKey } ?: return
+            if (!diskCache.isValidContentKey(offer.contentKey)) return
             val known = tracks[offer.trackId]
             // Received songs can be deleted again to keep the cache small.
             val deleted = known?.store != null && known.uri?.let { File(it).isFile } == false
@@ -551,7 +583,7 @@ class ListenTogetherManager(
                 return
             }
             if (offer.sizeBytes !in 1L..DiskChunkCache.MAX_BYTES) return
-            received.delete()
+            diskCache.resetTrack(offer.contentKey)
             // shortcut: waits for the whole file, play while loading if big files take too long
             val track = IncomingTrack(entry, ChunkStore(offer.contentKey, offer.sizeBytes), null)
             tracks[offer.trackId] = track
@@ -566,14 +598,33 @@ class ListenTogetherManager(
                 tracks.remove(chunk.trackId) // Not available now; a later offer starts again.
                 return
             }
-            if (track.uri != null || chunk.offset + chunk.bytes.size > store.totalSizeBytes) return
+            if (track.uri != null || chunk.offset < 0L || chunk.offset > store.totalSizeBytes ||
+                chunk.bytes.size.toLong() > store.totalSizeBytes - chunk.offset
+            ) return
             diskCache.writeChunk(store.contentKey, chunk.offset, chunk.bytes)
             store.markReceived(chunk.offset, chunk.bytes.size)
             if (store.isComplete()) {
-                track.uri = diskCache.fileFor(store.contentKey).absolutePath
-                conn.send(SyncMessage.Ready(chunk.trackId, track.entry.durationMs))
+                if (diskCache.markComplete(store.contentKey, store.totalSizeBytes)) {
+                    track.uri = diskCache.fileFor(store.contentKey).absolutePath
+                    conn.send(SyncMessage.Ready(chunk.trackId, track.entry.durationMs))
+                } else {
+                    tracks.remove(chunk.trackId)
+                }
             } else {
-                requestNextChunk(track)
+                val expectedEnd = minOf(
+                    store.totalSizeBytes,
+                    ((chunk.offset / com.tushar.voidplayer.sync.protocol.SyncProtocol.MAX_CHUNK_BYTES) + 1L) *
+                        com.tushar.voidplayer.sync.protocol.SyncProtocol.MAX_CHUNK_BYTES
+                )
+                val actualEnd = chunk.offset + chunk.bytes.size
+                if (actualEnd < expectedEnd) {
+                    val remaining = (expectedEnd - actualEnd).coerceAtMost(
+                        com.tushar.voidplayer.sync.protocol.SyncProtocol.MAX_CHUNK_BYTES.toLong()
+                    ).toInt()
+                    conn.send(SyncMessage.ChunkRequest(chunk.trackId, actualEnd, remaining))
+                } else {
+                    requestNextChunk(track)
+                }
             }
         }
 

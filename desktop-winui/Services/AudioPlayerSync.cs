@@ -42,7 +42,14 @@ public partial class AudioPlayerService : ISyncPlayer
         }
     }
 
-    private float EffectiveRate => (float)Math.Clamp((_following ? _followedRate : PlaybackRate) * _syncRateNudge, 0.25, 2.0);
+    private float EffectiveRate
+    {
+        get
+        {
+            double product = (_following ? _followedRate : PlaybackRate) * _syncRateNudge;
+            return double.IsFinite(product) ? (float)Math.Clamp(product, 0.25, 2.0) : 1.0f;
+        }
+    }
 
     private void SetTimeBase(long positionMs) => _time = new TimeReport(positionMs, SyncClock.NowNanos);
 
@@ -87,9 +94,11 @@ public partial class AudioPlayerService : ISyncPlayer
     public void PlayScheduled(SyncTrack track, long startAtNanos, long positionMs, float rate)
     {
         _scheduledStart?.Cancel();
+        _scheduledStart?.Dispose();
+        _scheduledStart = null;
         StopCurrentMedia();
         IsPlaying = false;
-        _followedRate = rate;
+        _followedRate = float.IsFinite(rate) ? Math.Clamp(rate, 0.25f, 2.0f) : 1.0f;
         _syncRateNudge = 1f;
         var song = new SongItem
         {
@@ -134,6 +143,8 @@ public partial class AudioPlayerService : ISyncPlayer
     public void PauseFollowing()
     {
         _scheduledStart?.Cancel();
+        _scheduledStart?.Dispose();
+        _scheduledStart = null;
         SetTimeBase(LivePositionMs);
         if (IsPlaying) _mediaPlayer.SetPause(true);
         IsPlaying = false;
@@ -155,8 +166,9 @@ public partial class AudioPlayerService : ISyncPlayer
 
     public void SetRateNudge(float factor)
     {
-        if (factor == _syncRateNudge) return;
-        _syncRateNudge = factor;
+        float nudge = float.IsFinite(factor) ? Math.Clamp(factor, 0.98f, 1.02f) : 1.0f;
+        if (nudge == _syncRateNudge) return;
+        _syncRateNudge = nudge;
         ApplyRate();
     }
 
